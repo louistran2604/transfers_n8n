@@ -9,6 +9,7 @@
     { "canonical": "Bayern Munich", "aliases": ["Bayern", "FC Bayern", "Bayern München", "FC Bayern München"] },
     { "canonical": "Paris Saint-Germain", "aliases": ["PSG", "Paris SG", "Paris Saint Germain"] },
     { "canonical": "Manchester United", "aliases": ["Man Utd", "Man United", "MUFC"] },
+    { "canonical": "West Ham", "aliases": ["West Ham United", "WHUFC"] },
     { "canonical": "RB Leipzig", "aliases": ["Leipzig", "RasenBallsport Leipzig"] },
     { "canonical": "Porto", "aliases": ["FC Porto"] },
     { "canonical": "Sporting CP", "aliases": ["Sporting"] },

@@ -2518,6 +2518,51 @@ test('Completed Chelsea signing is eligible without a reported current club', as
   assert.doesNotMatch(fields[0].value, /Strasbourg|null →/);
 });
 
+test('explicit seller in the Füllkrug quote corrects reversed clubs before the digest', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const backfill = JSON.parse(await readFile(new URL('../../workflow/football-transfer-probability-backfill.json', import.meta.url), 'utf8'));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const code = (definition, name) => definition.nodes.find((node) => node.name === name).parameters.jsCode;
+  const preferredSource = { ...source('Plettigoal'), display_name: 'Florian Plettenberg' };
+  const talks = 'Clemens Fritz confirms our news: concrete talks with West Ham are now underway. “We have made our wish clear to them.”\n\nQuoted post:\nWerder Bremen and West Ham are now in direct talks about a permanent deal for Niclas Füllkrug – and discussions are positive.';
+  const sale = '#WHUFC are prepared to sell Füllkrug for a low fee.';
+  const post = talks + '\n\n' + sale + ' They want to save his high salary. He wants to stay. Personal terms are not an issue.';
+  const extracted = evidenceReport({ player_name: 'Niclas Füllkrug', current_club_name: 'Werder Bremen',
+    destination_club_name: 'West Ham', classification: 'advanced_negotiations' });
+  const direction = (report) => [report.current_club_name, report.destination_club_name];
+  const corrected = ['West Ham', 'Werder Bremen'];
+  let report;
+  for (const [definition, name] of [
+    [workflow, 'Validate extraction response'], [workflow, 'Validate local Qwen retry'],
+    [backfill, 'Validate backfill extraction response'],
+  ]) {
+    const validate = new AsyncFunction('$input', '$', code(definition, name));
+    const parse = async (extraction, content) => {
+      const request = { json: { raw_post_id: '1', external_post_id: '1', source: preferredSource,
+        body: { messages: [{ role: 'user', content }] } } };
+      const [output] = await validate({ all: () => [{ json: { choices: [{ message: {
+        content: JSON.stringify({ transfer_related: true, reports: [extraction] }),
+      } }] } }] }, () => ({ all: () => [request] }));
+      return output.json.report;
+    };
+    report = await parse(extracted, post);
+    assert.deepEqual(direction(report), corrected, name);
+    assert.deepEqual(direction(await parse({ ...extracted, current_club_name: 'West Ham United', destination_club_name: 'Werder Bremen' }, post)), corrected);
+    for (const ambiguous of [talks, post.replace('are prepared', 'are not prepared'), post.replace('sell Füllkrug', 'sell another player'),
+      post.replace('fee.', 'fee?'), post + ' Werder Bremen are prepared to sell Niclas Füllkrug.']) {
+      assert.deepEqual(direction(await parse(extracted, ambiguous)), direction(extracted));
+    }
+    assert.deepEqual(direction(await parse({ ...extracted, current_club_name: 'Chelsea' }, post)), [null, 'West Ham']);
+  }
+
+  const digest = new AsyncFunction('$input', code(workflow, 'Build bounded Discord digest'));
+  const [output] = await digest({ all: () => [{ json: { row_type: 'candidate', payload: {
+    snapshot: report, revision_id: '1', post_url: 'https://x.com/Plettigoal/status/1', source_name: preferredSource.display_name,
+  } } }] });
+  const [field] = JSON.parse(output.json.params[0]).discord_payload.embeds[0].fields;
+  assert.match(field.value, /^West Ham → Werder Bremen\n/);
+});
+
 test('Bassey denial keeps the named destination without inventing an origin club', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const backfill = JSON.parse(await readFile(new URL('../../workflow/football-transfer-probability-backfill.json', import.meta.url), 'utf8'));

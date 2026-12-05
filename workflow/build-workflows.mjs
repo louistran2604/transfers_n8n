@@ -1534,7 +1534,8 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
   if (!parsed.transfer_related) return [{ json: { valid: true, ignored: true, raw_post_id: request.raw_post_id, params: [request.raw_post_id] } }];
   const post = request.body?.messages?.find((message) => message.role === 'user')?.content ?? '';
   const clubKey = (value) => value.normalize('NFKD').replace(/\\p{M}/gu, '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
-  const clubEvidence = ' ' + clubKey(post.replace(/https?:\\/\\/\\S+/gi, ' ')) + ' ';
+  const evidenceText = post.replace(/https?:\\/\\/\\S+/gi, ' ');
+  const clubEvidence = ' ' + clubKey(evidenceText) + ' ';
   const clubMentioned = (name) => {
     if (!name) return false;
     const key = clubKey(name);
@@ -1548,6 +1549,28 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
   return parsed.reports.map((extracted, reportIndex) => {
     for (const field of ['current_club_name', 'former_club_name', 'destination_club_name']) {
       if (!clubMentioned(extracted[field])) extracted[field] = null;
+    }
+    const { current_club_name: currentClub, destination_club_name: destinationClub } = extracted;
+    if (parsed.reports.length === 1 && extracted.move_type === 'permanent' && extracted.claim_stance === 'supports'
+        && extracted.classification !== 'contract_renewal' && currentClub && destinationClub && currentClub !== destinationClub) {
+      const player = clubKey(extracted.player_name);
+      const surname = player.split(' ').at(-1);
+      const sellers = new Set();
+      // shortcut: handles explicit sale sentences for a single report, expand only with source examples.
+      for (const sentence of evidenceText.match(/[^.!?\\n]+[.!?]?/g) ?? []) {
+        if (sentence.endsWith('?')) continue;
+        const sale = clubKey(sentence).match(/^(.+?) (?:is|are) (?:prepared|ready|willing) to sell (.+)$/);
+        if (!sale) continue;
+        const [, seller, object] = sale;
+        const [soldPlayer] = object.split(' for ', 1);
+        const namesPlayer = soldPlayer === player
+          || (soldPlayer === surname && clubEvidence.includes(' ' + player + ' '));
+        if (namesPlayer) sellers.add(clubKey(canonicalEntity(seller, entityAliases.clubs)));
+      }
+      if (sellers.size === 1 && sellers.has(clubKey(destinationClub))) {
+        extracted.current_club_name = destinationClub;
+        extracted.destination_club_name = currentClub;
+      }
     }
     const club = normalizeAlias(extracted.current_club_name);
     const sameClubContract = singleContractReport && club && club === normalizeAlias(extracted.destination_club_name)
