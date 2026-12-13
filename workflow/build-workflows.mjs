@@ -1539,6 +1539,7 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
   const clubKey = (value) => value.normalize('NFKD').replace(/\\p{M}/gu, '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
   const evidenceText = post.replace(/https?:\\/\\/\\S+/gi, ' ');
   const clubEvidence = ' ' + clubKey(evidenceText) + ' ';
+  const qwen4Response = ['qwen4-35b-a3b', 'local/qwen4-35b-a3b'].includes(response?.model);
   const clubMentioned = (name) => {
     if (!name) return false;
     const key = clubKey(name);
@@ -1548,6 +1549,26 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
   const exercisedOption = /\\bconfirm(?:s|ed)? (?:that )?(?:they |it )?(?:activate[ds]?|exercise[ds]?) (?:the |an )?option to extend\\b/i.test(post);
   const singleContractReport = parsed.reports.length === 1
     && (exercisedOption || /\\b(?:new contract|contract (?:renewal|extension)|(?:renew|extend)(?:s|ed|ing)? (?:his |the )?contract)\\b/i.test(post));
+  const stageBeforeSigning = (report) => {
+    if (!qwen4Response || parsed.reports.length !== 1 || report.move_type !== 'permanent'
+        || report.classification !== 'official_confirmed' || report.completion_claim !== 'reporter_done'
+        || report.claim_stance !== 'supports') return null;
+    // These English cues apply to one player with explicit pre-signing evidence.
+    const mixedClaim = /\\b(?:quoted post|never|denies|denied|no longer|did not|have not|has not)\\b/i;
+    const completionWords = /\\b(?:official(?:ly)?|announce(?:s|d|ment)?|signed|put pen to paper|joins|joined|done deal)\\b/i;
+    const dealCompleted = /\\b(?:(?:deal|all|everything) (?:is |was )?(?:done|complete[ds]?|finali[sz]ed)|completed (?:the |his )?(?:move|transfer|signing))\\b/i;
+    if (mixedClaim.test(evidenceText) || completionWords.test(evidenceText) || dealCompleted.test(evidenceText)) return null;
+    const player = clubKey(report.player_name);
+    if (!player) return null;
+    for (const sentence of evidenceText.match(/[^.!?\\n]+[.!?]?/g) ?? []) {
+      if (sentence.endsWith('?')) continue;
+      const wording = clubKey(sentence);
+      if (!(' ' + wording + ' ').includes(' ' + player + ' ')) continue;
+      if (/\\b(?:agreed(?: (?:a|the))?(?: deal| terms)?|(?:seal(?:s|ed)?|reach(?:es|ed)?) (?:an?|the) agreement) to sign\\b/.test(wording)) return 'agreed';
+      if (/\\b(?:arrived|landed)\\b.{0,80}\\bto sign\\b/.test(wording)) return 'advanced';
+    }
+    return null;
+  };
   const evidenceFields = ${JSON.stringify(['stage_signal', 'claim_stance', 'wording_strength', 'club_agreement_state', 'personal_terms_state', 'completion_claim', 'attribution_kind', 'named_originator', 'extraction_confidence'])};
   return parsed.reports.map((extracted, reportIndex) => {
     for (const field of ['current_club_name', 'former_club_name', 'destination_club_name']) {
@@ -1583,8 +1604,10 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
           stage_signal: extracted.completion_claim === 'official_announcement' ? 'official_wording' : 'done',
           completion_claim: extracted.completion_claim === 'official_announcement' ? 'official_announcement' : 'reporter_done' }
       : {};
+    const preSigningStage = stageBeforeSigning(extracted);
     const report = extracted.classification === 'contract_renewal' || sameClubContract
       ? { ...extracted, classification: 'contract_renewal', move_type: 'unknown', club_agreement_state: 'not_applicable', ...confirmedExtension }
+      : preSigningStage ? { ...extracted, classification: 'advanced_negotiations', stage_signal: preSigningStage, completion_claim: 'none' }
       : extracted;
     return { json: { valid: true, ignored: false, report: {
       ...report,

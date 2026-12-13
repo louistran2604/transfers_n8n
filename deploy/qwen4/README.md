@@ -79,11 +79,19 @@ and queued requests.
 The user-run `sudo sh tests/e2e/run.sh` imported all three workflows,
 passed the mock scenarios, and reached the final PostgreSQL rollback.
 It used disposable n8n and PostgreSQL containers and local provider and
-delivery mocks. The separate isolated Basalt replay verifies real model
-responses through 9Router. An in-memory replay of 12 historical posts
-also passed validation using the generated monitor and backfill Code
-nodes. A combined n8n-to-Basalt replay and the human-reviewed historical
-comparison are still pending.
+delivery mocks.
+
+The no-delivery verification reused the deployed n8n image in a new
+container and ran four cases through the generated request, HTTP, and
+validation nodes. It used an isolated 9Router combo whose first two
+providers returned local HTTP 429 responses. All four calls fell back to
+Basalt and passed the downstream assertions. No production database or
+delivery nodes were present. The 23 forwarded requests from the regression
+and n8n runs used `temperature: 0`, `max_tokens: 2048`, non-streaming JSON
+object mode, and the Qwen4 alias. The gateway omitted reasoning controls
+and the Basalt default kept reasoning off. The final completion guard was
+verified against the saved responses and all three generated validation
+paths. [Evaluation details](../../tests/extraction/README.md#cutover-candidate-verification)
 
 ## Cutover and rollback
 

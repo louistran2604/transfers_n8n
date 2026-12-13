@@ -414,6 +414,55 @@ test('generated extraction normalizes bare years and an inapplicable renewal loa
   }
 });
 
+test('generated Qwen4 validation distinguishes a permanent deal from an agreement to sign', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const backfill = JSON.parse(await readFile(new URL('../../workflow/football-transfer-probability-backfill.json', import.meta.url), 'utf8'));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const confirmed = evidenceReport({
+    player_name: 'Álvaro Test', classification: 'official_confirmed', move_type: 'permanent',
+    stage_signal: 'done', completion_claim: 'reporter_done', claim_stance: 'supports',
+  });
+  const agreed = 'Destination FC have verbally agreed a deal to sign Álvaro Test. The medical is next week.';
+  const arrived = 'Álvaro Test arrived in the city this afternoon to sign for Destination FC.';
+  for (const [definition, name] of [
+    [workflow, 'Validate extraction response'], [workflow, 'Validate local Qwen retry'],
+    [backfill, 'Validate backfill extraction response'],
+  ]) {
+    const { jsCode } = definition.nodes.find((node) => node.name === name).parameters;
+    const validate = new AsyncFunction('$input', '$', jsCode);
+    const parse = async (post, { reports = [confirmed], model = 'qwen4-35b-a3b' } = {}) => {
+      const request = { json: { raw_post_id: '1', external_post_id: '1',
+        body: { messages: [{ role: 'user', content: post }] } } };
+      const content = JSON.stringify({ transfer_related: true, reports });
+      const [output] = await validate({ all: () => [{ json: { model, choices: [{ message: { content } }] } }] },
+        () => ({ all: () => [request] }));
+      assert.equal(output.json.valid, true, name);
+      return output.json.report;
+    };
+    for (const [post, stage] of [[agreed, 'agreed'], [arrived, 'advanced']]) {
+      const report = await parse(post);
+      assert.equal(report.classification, 'advanced_negotiations', name);
+      assert.equal(report.normalized_evidence.stage_signal, stage, name);
+      assert.equal(report.normalized_evidence.completion_claim, 'none', name);
+    }
+    for (const post of [
+      agreed + ' He has since signed.',
+      arrived + ' The deal is done, pending a medical.',
+      'The club denies that it agreed to sign Álvaro Test.',
+      'Quoted post:\n' + agreed,
+      'Destination FC agreed to sign Jordan Diaz. Álvaro Test is also on their shortlist.',
+    ]) {
+      assert.equal((await parse(post)).completion_claim, 'reporter_done', name);
+    }
+    const official = { ...confirmed, completion_claim: 'official_announcement', stage_signal: 'official_wording' };
+    assert.equal((await parse(agreed, { reports: [official] })).completion_claim, 'official_announcement', name);
+    const loan = { ...confirmed, classification: 'loan', move_type: 'loan' };
+    assert.equal((await parse(agreed, { reports: [loan] })).completion_claim, 'reporter_done', name);
+    assert.equal((await parse(agreed, { model: 'IFM/K2-Horizon-375B-A23B' })).completion_claim, 'reporter_done', name);
+    assert.equal((await parse(agreed, { reports: [confirmed, { ...confirmed, player_name: 'Jordan Diaz' }] })).completion_claim, 'reporter_done', name);
+  }
+});
+
 test('connected future permanent and loan reports inherit digest worthiness', () => {
   const connected = [
     evidenceReport({

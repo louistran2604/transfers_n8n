@@ -253,9 +253,57 @@ same-club renewal and validates the resulting object. Replaying the saved
 104 responses exercises that change and raises workflow schema compliance
 from 103 to 104, with raw schema compliance still 99. The recovered renewal
 still carries incorrect official-announcement wording in that capture.
-The prompt now asks for explicit completion evidence and distinguishes an
-agreed transfer from a completed signing. Fresh inference is needed to
-measure that prompt change.
+The prompt revision asks for explicit completion evidence and distinguishes
+an agreed transfer from a completed signing.
+
+### Cutover candidate verification
+
+A fresh run at the default 4096 MiB VRAM reserve used the revised prompt.
+The 19 fixtures went through the local 9Router alias. All 19 responses were
+schema-valid, 18 passed the reviewed labels, and 17 passed the original
+labels. The remaining reviewed failure was the missed transfer in
+`adversarial_wording`. Warm median latency was 1.80 s and p95 was 3.16 s.
+The gateway reported up to 6100 input tokens and Basalt reported up to 4262
+on the direct historical replay. Both fit the 8192-token context with the
+2048-token output limit. No request returned reasoning.
+
+| Historical check, 104 source-annotated posts | Earlier Qwen4 at 5120 MiB | Revised Qwen4 at 4096 MiB | Revised captures replayed with the completion guard |
+| --- | ---: | ---: | ---: |
+| Raw JSON | 104/104 | 104/104 | 104/104 |
+| Raw schema | 99/104 | 97/104 | 97/104 |
+| Workflow schema | 103/104 | 104/104 | 104/104 |
+| Full case checks | 71/104 | 77/104 | 79/104 |
+| Detection precision / recall / F1 | 0.979 / 0.979 / 0.979 | 0.979 / 1.000 / 0.989 | 0.979 / 1.000 / 0.989 |
+| Classification | 37/50 | 43/50 | 46/50 |
+| Player / destination club | 44/50 / 34/50 | 47/50 / 35/50 | 47/50 / 35/50 |
+| Current club | 22/33 | 21/33 | 21/33 |
+| Fee and currency | 6/6 each | 6/6 each | 6/6 each |
+| Labeled expiry / contract duration | 1/1 / 1/2 | 1/1 / 1/2 | 1/1 / 1/2 |
+| Premature completion classifications | 6 | 3 | 0 |
+| Direct median / p95 latency | 1.01 s / 3.97 s | 0.97 s / 3.10 s | Same capture |
+| Retries | 0 | 0 | Same capture |
+
+All seven revised raw schema failures supplied a bare contract year,
+which validation normalized to `null`. The completion guard changes
+Qwen4's `reporter_done` label only for a single permanent report with an
+explicit pre-signing cue tied to the named player. On replay it changed the
+three premature completion labels and left the 19 fixture scores intact.
+Those three historical posts informed the guard, so zero errors on this
+replay does not estimate the error rate on unseen posts.
+
+On the same 17 Qwen3.8 posts in the partial comparison, revised Qwen4
+also passed 14/17 full checks and 17/17 workflow schema checks, with all
+six transfers detected and zero premature completion labels in both
+pipelines. The pipelines missed the same club fields. Direct Qwen4 median
+and p95 were 0.84 s and 2.83 s. This subset does not establish parity
+across all 104 posts.
+
+The run sampled at least 4074 MiB free VRAM and 5695 MiB available RAM.
+Disk-backed experts remained enabled. The host recorded about 15 MiB of
+swap-ins and 113 MiB of swap-outs, concentrated in the first minute.
+The fresh API captures, shadow n8n output, pressure trace, and guard
+replay scores are under
+`/tmp/transfers-qwen4-evidence-benchmark/qwen4-verification-iw6sf9jr`.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
