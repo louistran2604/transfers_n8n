@@ -112,9 +112,8 @@ An in-memory shadow replay through the same alias used 12 historical
 posts from the production database's read-only export. All 12 passed
 monitor and backfill validation and the monitor produced three reports.
 The shadow run exercised the generated Code nodes without PostgreSQL
-writes or delivery. Its posts remain eligible for human review. The
-shadow run supplies integration evidence while held-out semantic
-scoring and the paired Qwen3.8 comparison wait for reviewed labels.
+writes or delivery. The source-annotated historical benchmark below
+adds semantic diagnostics ahead of the paired Qwen3.8 comparison.
 
 To replay the original prompt after changing the workflow:
 
@@ -125,6 +124,38 @@ EXTRACTION_WORKFLOW=/tmp/transfers-baseline-workflow.json node tests/extraction/
 ```
 
 ## Historical posts
+
+The first historical benchmark froze 104 cases from the read-only export
+before inference. Codex labeled the original text independently of model
+predictions. The reference includes 47 positive posts, 57 negative posts,
+and 50 expected reports. Cases used in the earlier shadow replay were
+excluded. The reference supports automated diagnostics. Review the
+disagreements that affect a release decision and confirm corrections
+before adding them to few-shot examples or reviewed regression labels.
+
+The guarded Qwen4 replay completed 23 of 104 cases at a 5120 MiB reserve
+before the existing fallback became active. It passed 21 schema checks
+and 16 full case checks. Detection had seven true positives, two false
+negatives, and zero false positives (F1 0.875). Both schema failures
+returned a bare year in `contract_expires_on`. One also omitted the
+required `loan_ends_on` key. A complete paired comparison remains pending.
+
+### Date precision follow-up
+
+The same two historical cases and eight new examples exercised year,
+month, and day precision. An explicit date instruction recovered the
+missing key and still produced four bare years across ten responses.
+Six responses passed schema validation and four matched all expected
+fields. Ten of the 19 original fixtures finished and passed before the
+existing fallback interrupted the test. The run sampled at least 5107 MiB
+free VRAM and 6303 MiB available RAM. The prompt trial was discarded.
+
+In an offline replay, replacing only bare-year date strings with `null`
+yielded ten schema passes and seven full case passes. Remaining errors
+included a club and classification mismatch, a stated day reduced to
+month precision, and an invented loan end day. The replay changed the
+captured responses for diagnosis. The extraction validator still rejects
+bare years and incomplete required fields.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original

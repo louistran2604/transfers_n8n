@@ -358,12 +358,16 @@ test('Extraction contract keeps explicit former senior club separate from omitte
   assert.equal(schema.properties.reports.items.required.includes('confidence'), false);
 });
 
-test('Extraction contract accepts month-precision effective move dates and rejects malformed dates', () => {
-  for (const move_effective_on of ['2027-06', '2027-06-30', null]) {
-    assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ move_effective_on })] }).valid, true, move_effective_on);
-  }
-  for (const move_effective_on of ['2027-6', '2027-13', '2027-00', '2027-06-1', 'June 2027']) {
-    assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ move_effective_on })] }).valid, false, move_effective_on);
+test('Extraction contract requires month precision for move and contract dates and day precision for loan end dates', () => {
+  for (const field of ['move_effective_on', 'contract_expires_on', 'loan_ends_on']) {
+    for (const [value, valid] of [
+      [null, true], ['2027-06-30', true], ['2027-06', field !== 'loan_ends_on'],
+      ['2027', false], ['2027-6', false], ['2027-13', false], ['2027-00', false],
+      ['2027-06-1', false], ['June 2027', false],
+    ]) {
+      const report = evidenceReport({ [field]: value });
+      assert.equal(validateExtractionResponse({ transfer_related: true, reports: [report] }).valid, valid, `${field}=${value}`);
+    }
   }
 });
 
