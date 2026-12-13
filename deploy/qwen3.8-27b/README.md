@@ -171,7 +171,7 @@ EXTRACTION_FIXTURE_ID=official_confirmed LLAMA_BASE_URL=http://127.0.0.1:8081 \
 
 ## 5. Extraction regression corpus
 
-The deterministic corpus in `tests/extraction-fixtures.json` covers non-transfer
+The shared [extraction fixtures](../../tests/extraction/fixtures.json) cover non-transfer
 posts, rumors, negotiations, official moves, failures, loans, renewals, fees,
 release clauses, nulls, quotes, multiple reports, ambiguous surnames, aliases,
 women's-football exclusion, and adversarial wording. Each case is sent to

@@ -5,7 +5,7 @@ import { canonicalizeReport, loadEntityAliases, validateExtractionResponse } fro
 
 const baseUrl = process.env.LLAMA_BASE_URL ?? 'http://127.0.0.1:8081';
 const model = process.env.MODEL_ALIAS ?? 'qwen3.8-27b';
-const fixturePath = new URL('../tests/extraction-fixtures.json', import.meta.url);
+const fixturePath = new URL('../../../tests/extraction/fixtures.json', import.meta.url);
 const schemaPath = new URL('../../../workflow/extraction-response-schema.json', import.meta.url);
 const promptPath = new URL('../../../workflow/extraction-system-prompt.md', import.meta.url);
 
