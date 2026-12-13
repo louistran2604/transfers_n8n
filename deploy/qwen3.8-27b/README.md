@@ -106,18 +106,19 @@ docker compose ps
 docker compose logs -f llama
 ```
 
-The defaults preserve the proven extraction configuration:
+The service uses automatic GPU placement with an 8K context:
 
 ```text
 --sleep-idle-seconds 30
 --ctx-size 8192
---gpu-layers all
+--gpu-layers auto
 --flash-attn on
 --cache-type-k q8_0
 --cache-type-v q8_0
 --parallel 1
 --fit on
---fit-target 1024
+--fit-target 4096
+--fit-ctx 8192
 --n-predict 2048
 --reasoning off
 ```
@@ -130,11 +131,11 @@ health check, security restrictions, `transfers_net`, and `llama` network alias.
 
 ## Standby operating rules
 
-The 16 GB GPU cannot hold Qwen3.8-27B (~12.8 GB resident) together with the
-PRL miner (~4.5 GB). A model load attempted while the miner holds VRAM fails
-with `cudaMalloc failed: out of memory` and the container crash-loops until
-stopped. The miner already stops itself for digest runs; outside digest runs,
-start this stack only while the miner is stopped:
+Forcing all model layers onto the GPU prevented automatic fitting and
+caused CUDA allocation errors during startup. The current settings let
+llama.cpp place some layers in system RAM and target 4096 MiB of free VRAM.
+The miner already stops itself for digest runs. Outside digest runs, start
+this stack while the miner is stopped and confirm health:
 
 ```bash
 docker compose up -d
@@ -155,13 +156,11 @@ nvidia-smi
 
 `./scripts/test-server.sh` reports the actual llama-server VRAM use, total GPU
 memory, available headroom on the 16 GB RTX 5060 Ti, basic completion timing,
-schema-regression timing, and structured reload timing. It verifies the running
-`--gpu-layers all` command, rejects CPU-offload/CUDA/OOM log evidence, and
-requires llama-server VRAM to remain at least 90% of the GGUF size. It fails if
-VRAM headroom is too small or the 30-second unload/reload cycle does not work.
-On a desktop-loaded GPU the 512 MiB headroom gate can fail while the stack
-itself is fine; for standby duty the lighter check is enough: health endpoint,
-`/v1/models` exposing `qwen3.8-27b`, and one extraction fixture:
+schema-regression timing, and structured reload timing. It checks automatic
+placement, measured GPU use, at least 2048 MiB of sampled free VRAM, the
+absence of CUDA allocation errors, and the 30-second unload/reload cycle.
+For a quick readiness check, verify the health endpoint, the model alias,
+and one extraction fixture:
 
 ```bash
 curl --fail --silent http://127.0.0.1:8081/v1/models | jq -r '.data[].id'

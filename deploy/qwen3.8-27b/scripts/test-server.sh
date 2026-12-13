@@ -7,14 +7,18 @@ cd "${PROJECT_DIR}"
 MODEL_ALIAS="${MODEL_ALIAS:-qwen3.8-27b}"
 BASE_URL="${LLAMA_BASE_URL:-http://127.0.0.1:8081}"
 IDLE_WAIT_SECONDS="${IDLE_WAIT_SECONDS:-35}"
-MIN_VRAM_HEADROOM_MIB="${MIN_VRAM_HEADROOM_MIB:-512}"
+MIN_VRAM_HEADROOM_MIB="${MIN_VRAM_HEADROOM_MIB:-2048}"
 
-for command_name in curl docker jq node nvidia-smi; do
+for command_name in curl docker jq node nvidia-smi sudo; do
   if ! command -v "${command_name}" >/dev/null 2>&1; then
     printf 'Required command not found: %s\n' "${command_name}" >&2
     exit 1
   fi
 done
+
+docker() {
+  sudo docker "$@"
+}
 
 now_milliseconds() {
   date +%s%3N
@@ -76,8 +80,6 @@ check_gpu_offload() {
   local container_command
   local logs
   local llama_vram
-  local model_file_mib
-  local minimum_model_vram
   local gpu_total
   local gpu_free
 
@@ -86,28 +88,20 @@ check_gpu_offload() {
     printf 'CUDA allocation or out-of-memory error found in llama logs.\n' >&2
     return 1
   fi
-  if grep -Eiq 'offload(ed)?[^[:alnum:]]*(cpu|host)|cpu[^[:alnum:]]*offload' <<<"${logs}"; then
-    printf 'llama-server reported CPU layer offload.\n' >&2
-    return 1
-  fi
-
   container_command="$(docker inspect transfers-llama --format '{{json .Config.Cmd}}')"
   if ! jq -e '
     (index("--gpu-layers") // -1) as $index |
-    $index >= 0 and .[$index + 1] == "all"
+    $index >= 0 and .[$index + 1] == "auto"
   ' <<<"${container_command}" >/dev/null; then
-    printf 'The running container is not configured with --gpu-layers all.\n' >&2
+    printf 'The running container is not configured with --gpu-layers auto.\n' >&2
     return 1
   fi
 
   llama_vram="$(llama_vram_mib)"
-  model_file_mib="$(( $(stat -c '%s' "${PROJECT_DIR}/models/Qwen3.8-27B-UD-Q3_K_XL.gguf") / 1048576 ))"
-  minimum_model_vram="$(( model_file_mib * 90 / 100 ))"
   gpu_total="$(gpu_total_mib)"
   gpu_free="$(gpu_free_mib)"
-  if [[ -z "${llama_vram}" || "${llama_vram}" -lt "${minimum_model_vram}" ]]; then
-    printf 'llama-server GPU residency is too low: %s MiB (GGUF=%s MiB, minimum=%s MiB).\n' \
-      "${llama_vram:-0}" "${model_file_mib}" "${minimum_model_vram}" >&2
+  if (( llama_vram <= 0 )); then
+    printf 'llama-server has no measured GPU residency.\n' >&2
     return 1
   fi
   if (( gpu_total < 15000 )); then
@@ -120,8 +114,8 @@ check_gpu_offload() {
     return 1
   fi
 
-  printf 'GPU residency confirmed: llama-server=%s MiB, GGUF=%s MiB, GPU total=%s MiB, headroom=%s MiB.\n' \
-    "${llama_vram}" "${model_file_mib}" "${gpu_total}" "${gpu_free}"
+  printf 'GPU residency confirmed: llama-server=%s MiB, GPU total=%s MiB, headroom=%s MiB.\n' \
+    "${llama_vram}" "${gpu_total}" "${gpu_free}"
 }
 
 check_models() {
@@ -162,7 +156,7 @@ docker run \
   jq -e '.status == "ok"'
 check_models
 
-printf '2/7 Confirming full GPU offload, VRAM headroom, and absence of OOM errors...\n'
+printf '2/7 Confirming GPU placement, VRAM headroom, and absence of OOM errors...\n'
 warmup_response="$(
   curl \
     --fail \

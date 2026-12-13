@@ -25,7 +25,7 @@ services:
       - --ctx-size
       - "8192"
       - --gpu-layers
-      - all
+      - auto
       - --flash-attn
       - "on"
       - --cache-type-k
@@ -37,7 +37,9 @@ services:
       - --fit
       - "on"
       - --fit-target
-      - "1024"
+      - "4096"
+      - --fit-ctx
+      - "8192"
       - --n-predict
       - "2048"
       - --reasoning
