@@ -215,7 +215,38 @@ The existing container was already restarting before it was paused. Its
 startup logs identified a CUDA allocation failure with all GPU layers
 forced. The fallback subsequently recovered using automatic placement, as
 verified by health, extraction, and [idle wake](../../deploy/qwen3.8-27b/README.md#4-health-gpu-and-vram-checks).
-The paired semantic baseline remains pending.
+
+### Partial paired comparison
+
+The next exclusive run completed 17 Qwen3.8 requests before the endpoint
+guard stopped the run. The guard did not record the port that responded.
+The same live fallback was restored and its health check returned HTTP 200.
+The isolated Qwen3.8 run sampled at least 2094 MiB free VRAM and 13819 MiB
+available RAM.
+
+Both columns below use the same 17 source posts from the frozen reference.
+The pipelines use their respective workflow prompts and response parsers.
+These direct request timings exclude gateway and n8n latency.
+
+| Measure | Qwen3.8 baseline | Qwen4 candidate |
+| --- | ---: | ---: |
+| Raw JSON | 15/17 | 17/17 |
+| Workflow schema checks | 17/17 | 16/17 |
+| Full case checks | 14/17 | 12/17 |
+| Transfer detection precision / recall / F1 | 1.000 / 1.000 / 1.000 | 1.000 / 0.833 / 0.909 |
+| Classification | 6/6 | 4/6 |
+| Player / destination club | 6/6 / 5/6 | 4/6 / 4/6 |
+| Current club | 3/5 | 3/5 |
+| Premature completion classifications | 0 | 1 |
+| Median / p95 request latency | 5.36 s / 98.33 s | 0.79 s / 6.38 s |
+| Retries | 0 | 0 |
+
+The Qwen4 schema failure omitted a required loan date key, causing the
+workflow to reject a legitimate report. Both pipelines had club
+mismatches. The sample covers only the first 17 of 104 reference posts,
+with six positives, and cannot establish full-corpus accuracy parity.
+The raw captures and paired score reports are under
+`/tmp/transfers-qwen4-evidence-benchmark/maintenance-0e1q92l_`.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
