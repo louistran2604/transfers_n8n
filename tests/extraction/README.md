@@ -31,6 +31,44 @@ negatives (F1 0.938). The Qwen3.8 run stopped after a VRAM floor breach and
 used different GPU placement settings from production. Its two cases are
 insufficient for an accuracy comparison.
 
+## Qwen4 candidate comparison
+
+The original 3072 MiB reserve dipped to 1962 MiB free VRAM during a fresh
+startup. The run was stopped. The rows below used a 4096 MiB reserve, 8K
+context, and sequential direct requests on the same machine.
+
+| Run | Original labels | Proposed labels | Schema valid | Median / p95 | Max input tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original prompt | 15/19 | 17/19 | 19/19 | 3.71 s / 8.10 s | 3637 |
+| Revised prompt | 17/19 | 19/19 | 19/19 | 3.63 s / 7.31 s | 3798 |
+| Revised prompt plus examples | 17/19 | 19/19 | 19/19 | 5.94 s / 12.27 s | 4063 |
+| Revised prompt plus strict schema grammar | 15/19 | 17/19 | 19/19 | 3.30 s / 8.30 s | 3798 |
+| Revised prompt plus bounded correction | 15/19 | 16/19 | 18/19 | 3.61 s / 11.32 s | 3798 |
+
+The revised prompt recovered both previously missed reports. The two
+remaining original-label differences were ordinary talks classified as
+`rumor` with stage `talks`. The proposed fixture labels reserve the
+advanced classification for text that says talks progressed. They also
+accept either spelling for the Scottish club identified by the post's
+explicit “Glasgow Rangers”. These proposals have a separate score and
+need human review. See the
+[club's own name](https://www.rangers.co.uk/).
+
+The four candidate runs sampled at least 4058 MiB free VRAM and 5622 MiB
+available RAM. Across that run the host recorded about 17 MiB of swap-ins
+and 23 MiB of swap-outs. Basalt placed some experts on SSD. The revised
+prompt fits 8K with the 2048 output limit and remains above the 3 s latency
+target under this load.
+
+The prompt-only candidate performed best for accuracy and latency together.
+Keep examples, strict schema generation, and correction as evaluation
+variants. No second call is added to the workflow. For an isolated
+comparison, set `EXTRACTION_VARIANT=examples`, `schema`, or `correction`
+when running the evaluator. Example selection takes the first matching
+case from the fictional development examples. Corrections use the original
+post with specific validation feedback. In the measured correction run
+one of 19 requests retried. The retry still failed validation.
+
 To replay the original prompt after changing the workflow:
 
 ```sh
@@ -56,3 +94,9 @@ before splitting. Freeze the held-out labels before scoring. Review the
 claims as they were worded at publication time, including whether the post
 claimed an official announcement. Keep the development examples and the
 held-out set separate. Never use model predictions as labels.
+
+For future batches, keep the original post link, original and corrected
+extractions, prompt fingerprint, error category, and reviewer with each
+confirmed correction. Add the regression case before deriving a generic
+example. Hold out related posts from the same story so a variant cannot
+score well simply by recognizing a development example.

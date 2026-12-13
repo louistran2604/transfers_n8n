@@ -1,0 +1,11 @@
+{
+  "quoted_post": {
+    "classification": ["rumor"]
+  },
+  "adversarial_wording": {
+    "classification": ["rumor"]
+  },
+  "reporter_done_pending_medical": {
+    "destination_club_name": ["Rangers", "Glasgow Rangers"]
+  }
+}

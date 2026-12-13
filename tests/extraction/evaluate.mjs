@@ -35,6 +35,19 @@ export async function evaluate([mode, target, model], env = {}) {
     raw_post_id: id, external_post_id: id, content: post, post_url, ...source,
   } }));
   const requests = await build({ all: () => inputs }, () => ({ isExecuted: true, first: () => ({ json: context }) }), {});
+  const variant = env.EXTRACTION_VARIANT ?? 'prompt';
+  assert.ok(['prompt', 'examples', 'schema', 'correction'].includes(variant), 'Unknown extraction variant');
+  if (variant === 'examples') {
+    const examples = await readJson(new URL('./examples.json', import.meta.url));
+    for (const { output } of examples) assert.ok(validateExtractionResponse(output).valid, 'Invalid example output');
+    for (const [index, { post }] of fixtures.entries()) {
+      const example = examples.find(({ pattern }) => new RegExp(pattern, 'iu').test(post));
+      if (!example) continue;
+      const system = requests[index].json.body.messages[0];
+      system.content += '\n\nExample for a different post. Extract only from the actual user post.\nPost: '
+        + example.post + '\nJSON: ' + JSON.stringify(example.output);
+    }
+  }
   assert.ok(['replay', 'live'].includes(mode) && target && (mode === 'replay' || model),
     'Usage: node tests/extraction/evaluate.mjs replay RESULTS.jsonl | live http://127.0.0.1:PORT/v1 MODEL');
 
@@ -48,21 +61,47 @@ export async function evaluate([mode, target, model], env = {}) {
     'Use an explicit loopback /v1 endpoint');
     const headers = { 'content-type': 'application/json' };
     if (env.EXTRACTION_API_KEY) headers.authorization = 'Bearer ' + env.EXTRACTION_API_KEY;
-    records = [];
-    for (let index = 0; index < fixtures.length; index += 1) {
-      const { id } = fixtures[index];
-      const body = { ...requests[index].json.body, model, reasoning_effort: 'off' };
-      const started = performance.now();
+    const schema = variant === 'schema' ? await readJson(new URL('../../workflow/extraction-response-schema.json', import.meta.url)) : null;
+    const call = async (body) => {
       const response = await fetch(endpoint.href + '/chat/completions', {
         method: 'POST', body: JSON.stringify(body), headers, redirect: 'error',
         signal: AbortSignal.timeout(120_000),
       });
-      const result = await response.json();
+      return { status: response.status, result: await response.json() };
+    };
+    records = [];
+    for (let index = 0; index < fixtures.length; index += 1) {
+      const { id } = fixtures[index];
+      const body = { ...requests[index].json.body, model, reasoning_effort: 'off' };
+      if (schema) body.response_format = { type: 'json_schema', json_schema: { name: 'transfer_extraction', strict: true, schema } };
+      const started = performance.now();
+      const first = await call(body);
+      let { status, result } = first;
+      let retried = false;
+      if (variant === 'correction' && status === 200) {
+        const initial = result.choices?.[0];
+        let value;
+        try { value = JSON.parse(initial?.message?.content); } catch {}
+        const validation = validateExtractionResponse(value);
+        const schemaFeedback = validation.errors.map((error) => error.startsWith('unexpected response property:')
+          || error.endsWith(' is not allowed') ? 'Remove fields absent from the schema.' : error);
+        const feedback = initial?.finish_reason === 'length' ? ['The previous answer was truncated.']
+          : schemaFeedback.length ? [...new Set(schemaFeedback)]
+          : value?.transfer_related && value.reports.length === 0 ? ['A positive transfer result requires a report.'] : [];
+        if (feedback.length) {
+          retried = true;
+          const [system, user] = body.messages;
+          const correction = { ...body, messages: [
+            { ...system, content: system.content + '\n\nRe-extract from the original user post. Fix: ' + feedback.join(' ') }, user,
+          ] };
+          ({ status, result } = await call(correction));
+        }
+      }
       const choice = result.choices?.[0];
       const message = choice?.message;
       const answer = message?.content ?? '';
       const record = {
-        case: id, model: result.model, status: response.status, answer, finish: choice?.finish_reason,
+        case: id, model: result.model, status, answer, finish: choice?.finish_reason, retried,
         seconds: (performance.now() - started) / 1000, usage: result.usage,
         thinking: Boolean(message?.reasoning || message?.reasoning_content
           || result.usage?.completion_tokens_details?.reasoning_tokens || /<\/?think>|<\|(?:thinking|reasoning)[^|]*\|>/i.test(answer)),
@@ -73,6 +112,7 @@ export async function evaluate([mode, target, model], env = {}) {
   }
 
   const byId = new Map(records.map((record) => [record.case, record]));
+  const labelReview = env.EXTRACTION_CORPUS ? {} : await readJson(new URL('./label-review.json', import.meta.url));
   const parse = (answer) => { try { return JSON.parse(answer); } catch { return undefined; } };
   const results = [];
   for (let index = 0; index < fixtures.length; index += 1) {
@@ -116,17 +156,22 @@ export async function evaluate([mode, target, model], env = {}) {
       if (match < 0 && expected.reports.length === 1 && unmatched.length === 1) match = 0;
       const actual = match < 0 ? undefined : unmatched.splice(match, 1)[0];
       for (const [field, value] of Object.entries(label)) fieldChecks.push({ field, expected: value, actual: actual?.[field] });
-      if (actual?.completion_claim === 'official_announcement' && label.completion_claim !== 'official_announcement') falseConfirmations += 1;
+      if ((actual?.classification === 'official_confirmed' && label.classification !== 'official_confirmed')
+        || (actual?.completion_claim === 'official_announcement' && label.completion_claim !== 'official_announcement')) falseConfirmations += 1;
     }
     if (expected.reports) {
-      falseConfirmations += unmatched.filter((report) => report.completion_claim === 'official_announcement').length;
+      falseConfirmations += unmatched.filter((report) => report.classification === 'official_confirmed'
+        || report.completion_claim === 'official_announcement').length;
     }
-    errors.push(...fieldChecks.filter(({ expected: want, actual }) => want !== actual).map(({ field }) => field + ' mismatch'));
+    const wrong = fieldChecks.filter(({ expected: want, actual }) => want !== actual);
+    const proposedPolicyPassed = errors.length === 0 && fieldChecks.every(({ field, actual, expected: want }) =>
+      (labelReview[id]?.[field] ?? [want]).includes(actual));
+    errors.push(...wrong.map(({ field }) => field + ' mismatch'));
     results.push({
-      id, rawJson: raw !== undefined, schemaValid, errors, fieldChecks, falseConfirmations,
+      id, rawJson: raw !== undefined, schemaValid, errors, fieldChecks, falseConfirmations, proposedPolicyPassed,
       extraReports: expected.reports ? unmatched.length : undefined,
       expectedTransfer: expected.transfer_related, detectedTransfer: schemaValid && reports.length > 0,
-      seconds: record.seconds, promptTokens: record.usage?.prompt_tokens,
+      seconds: record.seconds, promptTokens: record.usage?.prompt_tokens, retried: record.retried === true,
     });
   }
 
@@ -146,8 +191,9 @@ export async function evaluate([mode, target, model], env = {}) {
   }
   return {
     corpus: digest(fixtures), workflow: digest(workflow), requestSet: digest(requests.map(({ json }) => json.body)),
-    expected: fixtures.length, attempted: results.length,
+    variant, expected: fixtures.length, attempted: results.length, retries: count((r) => r.retried),
     rawJson: count((r) => r.rawJson), schemaValid: count((r) => r.schemaValid), passed: count((r) => !r.errors.length),
+    proposedPolicyPasses: env.EXTRACTION_CORPUS ? null : count((r) => r.proposedPolicyPassed),
     detection: { tp, fp, fn, precision: ratio(tp, tp + fp), recall: ratio(tp, tp + fn), f1: ratio(2 * tp, 2 * tp + fp + fn) },
     fields, falseConfirmations: env.EXTRACTION_CORPUS ? results.reduce((total, r) => total + r.falseConfirmations, 0) : null,
     medianSeconds: latencies.length ? (latencies[middle] + latencies[Math.floor((latencies.length - 1) / 2)]) / 2 : null,
