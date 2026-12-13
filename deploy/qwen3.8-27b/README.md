@@ -168,6 +168,13 @@ EXTRACTION_FIXTURE_ID=official_confirmed LLAMA_BASE_URL=http://127.0.0.1:8081 \
   MODEL_ALIAS=qwen3.8-27b node scripts/test-extraction.mjs
 ```
 
+The recovery verification passed one strict-schema extraction before and
+after idle unloading. The llama process used 7942 MiB while loaded and
+170 MiB after unloading. It returned to 7942 MiB on wake, with at least
+3962 MiB free VRAM sampled during either extraction. Both direct fixture
+requests took about 103 seconds. The requests used the test script's
+schema grammar and bypassed the gateway.
+
 ## 5. Extraction regression corpus
 
 The shared [extraction fixtures](../../tests/extraction/fixtures.json) cover non-transfer

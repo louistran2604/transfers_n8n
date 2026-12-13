@@ -212,8 +212,10 @@ at least 4270 MiB free VRAM before a competing endpoint interrupted its
 first extraction. The maintenance runner restored the existing container
 after a child-process sudo failure blocked the next baseline attempt.
 The existing container was already restarting before it was paused. Its
-health check did not recover during the verification period. A paired
-semantic baseline and a healthy fallback recovery remain open.
+startup logs identified a CUDA allocation failure with all GPU layers
+forced. The fallback subsequently recovered using automatic placement, as
+verified by health, extraction, and [idle wake](../../deploy/qwen3.8-27b/README.md#4-health-gpu-and-vram-checks).
+The paired semantic baseline remains pending.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
