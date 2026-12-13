@@ -75,10 +75,12 @@ during a fresh startup. The launcher defaults to 4096 MiB. Use
 stress test must include startup, a representative extraction workload,
 and queued requests.
 
-Use `tests/e2e/run.sh` for the disposable n8n and PostgreSQL checks.
-Keep the production combo, workflows, database, and webhooks outside the
-test. The container test still needs Docker access. The reviewed held-out
-comparison and no-delivery production-data shadow replay are also pending.
+The user-run `sudo sh tests/e2e/run.sh` imported all three workflows,
+passed the mock scenarios, and reached the final PostgreSQL rollback.
+It used disposable n8n and PostgreSQL containers and local provider and
+delivery mocks. The separate isolated Basalt replay verifies real model
+responses through 9Router. A combined n8n-to-Basalt replay and the reviewed
+no-delivery historical comparison are still pending.
 
 ## Cutover and rollback
 

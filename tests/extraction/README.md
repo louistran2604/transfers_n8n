@@ -47,11 +47,11 @@ context, and sequential direct requests on the same machine.
 
 The revised prompt recovered both previously missed reports. The two
 remaining original-label differences were ordinary talks classified as
-`rumor` with stage `talks`. The proposed fixture labels reserve the
-advanced classification for text that says talks progressed. They also
-accept either spelling for the Scottish club identified by the post's
-explicit “Glasgow Rangers”. These proposals have a separate score and
-need human review. See the
+`rumor` with stage `talks` (rumor, talks underway). The reviewed labels
+require both of those fields and reserve the advanced classification for
+text that says talks progressed. They also accept either spelling for
+the Scottish club identified by the post's explicit “Glasgow Rangers”.
+Evaluation still reports the original labels for comparison. See the
 [club's own name](https://www.rangers.co.uk/).
 
 The four candidate runs sampled at least 4058 MiB free VRAM and 5622 MiB
@@ -86,6 +86,9 @@ held-out set. The file is a JSON array. Each case has an `id`, original
 `player_name`, `classification`, `destination_club_name`, and
 `completion_claim`. Include explicit nullable club, fee, currency and
 contract fields where they were reviewed. An omitted field is unscored.
+You can also label `stage_signal` to distinguish a loose link, interest,
+and talks under the rumor classification. The scorer applies the
+workflow's player and club aliases to the human labels.
 
 Prepare the review queue from original records with
 `tests/extraction/export-review-posts.sql`. Include misleading or unrelated

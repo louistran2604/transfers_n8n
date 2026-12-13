@@ -150,12 +150,15 @@ export async function evaluate([mode, target, model], env = {}) {
     }
     const unmatched = [...reports];
     let falseConfirmations = 0;
-    for (const label of expected.reports ?? []) {
+    for (const labeledReport of expected.reports ?? []) {
+      const label = canonicalizeReport(labeledReport, aliases);
       let match = unmatched.findIndex((report) => report.player_name === label.player_name && report.destination_club_name === label.destination_club_name);
       if (match < 0) match = unmatched.findIndex((report) => report.player_name === label.player_name);
       if (match < 0 && expected.reports.length === 1 && unmatched.length === 1) match = 0;
       const actual = match < 0 ? undefined : unmatched.splice(match, 1)[0];
-      for (const [field, value] of Object.entries(label)) fieldChecks.push({ field, expected: value, actual: actual?.[field] });
+      for (const field of Object.keys(labeledReport)) {
+        fieldChecks.push({ field, expected: label[field], actual: actual?.[field] });
+      }
       if ((actual?.classification === 'official_confirmed' && label.classification !== 'official_confirmed')
         || (actual?.completion_claim === 'official_announcement' && label.completion_claim !== 'official_announcement')) falseConfirmations += 1;
     }
@@ -164,8 +167,11 @@ export async function evaluate([mode, target, model], env = {}) {
         || report.completion_claim === 'official_announcement').length;
     }
     const wrong = fieldChecks.filter(({ expected: want, actual }) => want !== actual);
-    const proposedPolicyPassed = errors.length === 0 && fieldChecks.every(({ field, actual, expected: want }) =>
-      (labelReview[id]?.[field] ?? [want]).includes(actual));
+    const policyFields = labelReview[id] ?? {};
+    const proposedPolicyPassed = errors.length === 0
+      && fieldChecks.every(({ field, actual, expected: want }) => (policyFields[field] ?? [want]).includes(actual))
+      && Object.entries(policyFields).every(([field, allowed]) => fieldChecks.some((check) => check.field === field)
+        || allowed.includes(parsed?.reports[0]?.[field]));
     errors.push(...wrong.map(({ field }) => field + ' mismatch'));
     results.push({
       id, rawJson: raw !== undefined, schemaValid, errors, fieldChecks, falseConfirmations, proposedPolicyPassed,
