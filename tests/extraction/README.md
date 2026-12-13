@@ -305,6 +305,28 @@ The fresh API captures, shadow n8n output, pressure trace, and guard
 replay scores are under
 `/tmp/transfers-qwen4-evidence-benchmark/qwen4-verification-iw6sf9jr`.
 
+### Production cutover verification
+
+The 13 December cutover used the live competition rule and the revised
+Qwen4 extraction prompt. All 19 regression fixtures passed the reviewed
+checks and raw schema validation. The direct Basalt warm median was
+2.77 s and p95 was 4.31 s. The largest prompt was 4079 tokens with the
+8K context and 2048-token output limit. The run used zero retries and
+returned no reasoning.
+
+A disposable n8n run verified the production 9Router alias and the
+validation retry after a simulated malformed K2 response. Both paths
+ran through real Basalt with delivery and database writes excluded.
+The local model unloaded after 30 s of inactivity. A gateway request
+woke it in 16.64 s, with 4195 MiB free VRAM sampled after wake.
+The 19-case check measures known regression behavior. The 104-post
+replay and partial 17-post paired comparison above provide the
+historical evidence. A separate held-out set with human-reviewed
+labels remains pending.
+
+The private host evidence is in
+`~/.local/state/transfers-qwen4/cutover-8p7sosyv/`.
+
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
 `post`, `post_url`, `reviewed_by`, optional `posted_at` and workflow `source` metadata, and

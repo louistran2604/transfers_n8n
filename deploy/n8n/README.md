@@ -56,9 +56,9 @@ Discord webhook URLs, the dedicated-account
 `TWSCRAPE_AUTH_TOKEN`/`TWSCRAPE_CT0` values, and the 9Router
 `LLM_CHAT_COMPLETIONS_URL`/`LLM_API_KEY` values (extraction sends model
 `transfers-n8n`, a 9Router fallback combo, with the JSON schema inline and
-`json_object` response format). The generated monitor's K2-validation
-retry uses the Qwen4 candidate alias. Coordinate publishing that monitor
-with the [local fallback cutover](../qwen4/README.md#cutover-and-rollback).
+`json_object` response format). The monitor's K2-validation retry uses
+`local/qwen4-35b-a3b`. See the
+[production cutover and rollback](../qwen4/README.md#cutover-and-rollback).
 The environment file may also supply the optional
 `UPSTASH_REDIS_MODE`, `UPSTASH_REDIS_REST_URL`,
 `UPSTASH_REDIS_REST_TOKEN`, and `UPSTASH_REDIS_POST_TTL_SECONDS` values.

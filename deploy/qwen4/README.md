@@ -1,4 +1,4 @@
-# Qwen4 fallback candidate
+# Qwen4 fallback
 
 The launcher reuses Basalt v0.7.3, its bundled Python environment, the
 existing CUDA runtime, and `Qwen4-35B-A3B-NVFP4.basalt` from
@@ -10,7 +10,7 @@ the original benchmark records.
 ## Isolated checks
 
 With no other inference model drawing on the GPU, use an unused loopback
-port. The launcher defaults to port 8081 for the eventual cutover, so
+port. The launcher defaults to port 8081 for production, so
 always override it for testing.
 
 ```sh
@@ -95,6 +95,37 @@ paths. [Evaluation details](../../tests/extraction/README.md#cutover-candidate-v
 
 ## Cutover and rollback
 
+The production monitor and manual probability backfill switched to Qwen4
+on 13 December 2026 at 19:24 ICT. The cutover updated the extraction nodes
+and date payload handling on top of the existing n8n versions. It kept
+the live competition rule, schedules, and delivery settings. The manual
+backfill was published by exact version through the n8n server CLI.
+
+The service starts on port 8081 and is enabled at boot. The first actual
+reboot remains to be verified. The live gateway lists `local/qwen4-35b-a3b`
+and retains the Gemini, K2, local order. The old Qwen3.8 container and model
+remain available for rollback.
+
+The [production cutover evaluation](../../tests/extraction/README.md#production-cutover-verification)
+records the no-delivery checks. The 48-hour observation window ends on
+15 December 2026 at 19:24 ICT. It uses existing Basalt and 9Router records
+and passive endpoint checks. A one-shot user timer writes
+`observation-review.json` in the private cutover directory after the
+window ends. If the user manager stops before then, run the saved
+`observe-qwen4.py` with that directory as its argument. If scheduled
+traffic never selects the local fallback, record that coverage gap
+before deciding on retirement.
+
+On the deployment host, the private snapshots and cutover evidence are under
+`~/.local/state/transfers-qwen4/cutover-8p7sosyv/`. The saved production
+workflow versions are:
+
+| Workflow | Prior version | Qwen4 version |
+| --- | --- | --- |
+| Monitor | `77549115-6049-4b4e-84b3-16a97c33d3b7` | `6cf06d1b-bcca-4bec-bc54-ae4f69e1230a` |
+| Manual probability backfill | `7c8ac56d-fecd-4156-9ac2-7d4b7a6a8846` | `45465b98-ad75-4bc4-98a4-140a9a93cc6e` |
+
+
 Use these steps only after the shadow evaluation passes and cutover is
 approved.
 
@@ -120,3 +151,28 @@ controls, stop Basalt, and restore the previous Compose service on port
 workflow versions. Perform a no-delivery extraction through the restored
 alias before resuming the schedule. Keep both models and the prior
 configuration available throughout observation.
+
+The cutover snapshot records the exact container to restart. Use the
+retained `transfers-llama` container with `--gpu-layers auto`,
+`--fit-target 4096`, and `--fit-ctx 8192`. Disable
+`transfers-qwen4.service` before starting Qwen3.8. Restore the custom
+model registration and combo from the saved 9Router snapshot with
+`local/qwen3.8-27b` last. Verify a no-delivery request through that
+alias before republishing the prior monitor version through n8n workflow
+history. Republish the manual backfill version with:
+
+```bash
+sudo docker exec -u node n8n-ftm n8n publish:workflow   --id=football-transfer-probability-backfill   --versionId=7c8ac56d-fecd-4156-9ac2-7d4b7a6a8846
+```
+
+Verify both version IDs after restoring and confirm the monitor's schedule
+is active. The private backup also includes the cutover helper:
+
+```bash
+snapshot="$HOME/.local/state/transfers-qwen4/cutover-8p7sosyv"
+/usr/bin/sudo -v && python3 "$snapshot/cutover-qwen4.py" rollback "$snapshot"
+```
+
+Resolve any recorded rollback error before declaring recovery complete.
+The helper performs a health and model check. Verify a no-delivery
+extraction through the restored alias when closing the rollback.
