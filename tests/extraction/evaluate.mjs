@@ -59,6 +59,8 @@ export async function evaluate([mode, target, model], env = {}) {
     assert.ok(endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1' && endpoint.port
       && endpoint.pathname === '/v1' && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash,
     'Use an explicit loopback /v1 endpoint');
+    const reasoning = env.EXTRACTION_REASONING ?? 'off';
+    assert.ok(['off', 'server-default'].includes(reasoning), 'Unknown extraction reasoning mode');
     const headers = { 'content-type': 'application/json' };
     if (env.EXTRACTION_API_KEY) headers.authorization = 'Bearer ' + env.EXTRACTION_API_KEY;
     const schema = variant === 'schema' ? await readJson(new URL('../../workflow/extraction-response-schema.json', import.meta.url)) : null;
@@ -72,7 +74,8 @@ export async function evaluate([mode, target, model], env = {}) {
     records = [];
     for (let index = 0; index < fixtures.length; index += 1) {
       const { id } = fixtures[index];
-      const body = { ...requests[index].json.body, model, reasoning_effort: 'off' };
+      const body = { ...requests[index].json.body, model };
+      if (reasoning === 'off') body.reasoning_effort = 'off';
       if (schema) body.response_format = { type: 'json_schema', json_schema: { name: 'transfer_extraction', strict: true, schema } };
       const started = performance.now();
       const first = await call(body);

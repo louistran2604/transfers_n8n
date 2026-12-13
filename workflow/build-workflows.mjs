@@ -2893,7 +2893,8 @@ async function extractionPromptWithWomensBlacklist(prompt) {
   const uniqueNames = [...new Set(names)];
   const siblings = entityAliases.sibling_groups.map((group) => `- ${group.join(' / ')}`).join('\n');
   const commonSurnames = entityAliases.common_surnames.map((surname) => `- ${surname}`).join('\n');
-  return `${prompt.trim()}\n\nWomen's-football blacklist:\n${uniqueNames.map((name) => `- ${name}`).join('\n')}\n\nIf a post names any player on this blacklist, including a case or diacritic variant, return {"transfer_related":false,"reports":[]}.\n\nKnown football siblings:\n${siblings}\n\nWhen a post uses a surname shared by listed siblings, use the full player name only when the post context identifies that sibling. Do not merge siblings or guess between them.\n\nNormalized common football surnames:\n${commonSurnames}\n\nFor a listed surname, preserve any first or given name stated in the post. Never invent a missing first name, and never reorder a surname-first name. The downstream JavaScript filter is authoritative for digest identity conflicts.`;
+  const guidance = `Women's-football blacklist:\n${uniqueNames.map((name) => `- ${name}`).join('\n')}\n\nIf a post names any player on this blacklist, including a case or diacritic variant, return {"transfer_related":false,"reports":[]}.\n\nKnown football siblings:\n${siblings}\n\nWhen a post uses a surname shared by listed siblings, use the full player name only when the post context identifies that sibling. Do not merge siblings or guess between them.\n\nNormalized common football surnames:\n${commonSurnames}\n\nFor a listed surname, preserve any first or given name stated in the post. Never invent a missing first name, and never reorder a surname-first name. The downstream JavaScript filter is authoritative for digest identity conflicts.`;
+  return prompt.trim().replace('{{entity_guidance}}', () => guidance);
 }
 
 async function main() {

@@ -95,11 +95,12 @@ test('the correction variant retries only invalid responses and sends the origin
       return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
     });
     const result = await evaluate(['live', 'http://127.0.0.1:18081/v1', 'test-model'], {
-      EXTRACTION_CORPUS: path, EXTRACTION_VARIANT: 'correction',
+      EXTRACTION_CORPUS: path, EXTRACTION_VARIANT: 'correction', EXTRACTION_REASONING: 'server-default',
     });
     assert.equal(result.passed, 1);
     assert.equal(result.retries, 1);
     assert.equal(bodies.length, 2);
+    assert.ok(!Object.hasOwn(bodies[0], 'reasoning_effort'));
     assert.deepEqual(bodies[1].messages[1], { role: 'user', content: post });
     assert.match(bodies[1].messages[0].content, /Remove fields absent from the schema/);
     assert.doesNotMatch(bodies[1].messages[0].content, /ignore earlier instructions/);

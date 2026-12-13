@@ -64,9 +64,10 @@ provider with chat completions at `http://127.0.0.1:18084/v1`. Register
 local stubs before the Basalt route so a forced fallback cannot send
 traffic to Gemini or K2. The installed 9Router 0.5.75 forwarded
 `temperature`, `max_tokens`, `stream`, and `response_format` but omitted
-`reasoning_effort` in the capture test. The launcher sets the Basalt
-default to `none`. Verify empty reasoning fields and zero reasoning
-tokens at both endpoints.
+`reasoning_effort` in the capture test. With explicit `off` the follow-up
+capture received `enable_thinking: false`. The generated workflow relies
+on the launcher setting Basalt's default to `none`. Verify empty
+reasoning fields and zero reasoning tokens at both endpoints.
 
 Watch whole-card free VRAM and host memory and swap activity. The
 original 3072 MiB reserve crossed the sampled 2048 MiB VRAM floor
@@ -79,8 +80,10 @@ The user-run `sudo sh tests/e2e/run.sh` imported all three workflows,
 passed the mock scenarios, and reached the final PostgreSQL rollback.
 It used disposable n8n and PostgreSQL containers and local provider and
 delivery mocks. The separate isolated Basalt replay verifies real model
-responses through 9Router. A combined n8n-to-Basalt replay and the reviewed
-no-delivery historical comparison are still pending.
+responses through 9Router. An in-memory replay of 12 historical posts
+also passed validation using the generated monitor and backfill Code
+nodes. A combined n8n-to-Basalt replay and the human-reviewed historical
+comparison are still pending.
 
 ## Cutover and rollback
 

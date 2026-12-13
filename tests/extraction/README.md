@@ -17,6 +17,10 @@ JSONL on stderr. Each replay row needs `case`, `answer`, and `finish`. Include
 generated workflow for paired runs. The report fingerprints both artifacts
 and the generated requests.
 
+Live mode defaults to explicit `reasoning_effort: "off"` for the
+experiment contract. Set `EXTRACTION_REASONING=server-default` to replay
+the generated workflow's request settings against the deployed local alias.
+
 ## Baseline
 
 Replaying the December 13 experiment against workflow commit `c05bfe1`:
@@ -68,6 +72,49 @@ when running the evaluator. Example selection takes the first matching
 case from the fictional development examples. Corrections use the original
 post with specific validation feedback. In the measured correction run
 one of 19 requests retried. The retry still failed validation.
+
+## Follow-up gateway comparison
+
+A cold direct replay of the revised prompt initially missed the report
+with unknown clubs. The same request succeeded after warming up, both
+with explicit reasoning off and with the server default. The mixed
+football claim and formatting instruction also failed several direct
+attempts. A short eligibility reminder with in-scope and out-of-scope
+examples recovered both cases in a targeted trial. The women's exclusion
+and an unrelated post containing formatting instructions stayed negative.
+
+On a subsequent warm replay through 9Router at the 4096 MiB reserve,
+the previous revised prompt and the eligibility reminder both passed
+19/19 reviewed labels, 17/19 original labels, and 19/19 schema checks.
+Each had 17 true positives, no false positives or negatives, and no
+reasoning output. Median and p95 were 7.94 s and 9.33 s for the previous
+prompt and 8.08 s and 9.90 s with the reminder. Both timings include
+9Router waiting on two deliberate HTTP 429 upstream responses and their
+cooldowns. The card had at least 3924 MiB free VRAM and the host had at
+least 4317 MiB available RAM during the paired run. Basalt logged up to
+3913 prompt tokens, within 8K with a 2048-token output budget.
+
+The reminder is included in the staged candidate because it recovered
+the ambiguous positive cases during targeted testing. The paired warm
+suite tied, so the improvement still needs a reviewed historical test.
+
+Through the isolated local alias with the generated workflow's request
+settings, the staged candidate passed 19/19 reviewed labels, 17/19
+original labels, and 19/19 schema checks. Output contained no reasoning.
+Each completion or official wording claim corresponded to explicit
+evidence in its fixture. The warm median was 3.69 s (above the 3 s target)
+and p95 was 7.74 s at the 4096 MiB reserve. The alias and historical replay
+sampled at least 4008 MiB free VRAM and 5173 MiB available RAM. The existing
+fallback listened on port 8081 during the lower-reserve comparison's
+preflight, so that comparison did not start.
+
+An in-memory shadow replay through the same alias used 12 historical
+posts from the production database's read-only export. All 12 passed
+monitor and backfill validation and the monitor produced three reports.
+The shadow run exercised the generated Code nodes without PostgreSQL
+writes or delivery. Its posts remain eligible for human review. The
+shadow run supplies integration evidence while held-out semantic
+scoring and the paired Qwen3.8 comparison wait for reviewed labels.
 
 To replay the original prompt after changing the workflow:
 
