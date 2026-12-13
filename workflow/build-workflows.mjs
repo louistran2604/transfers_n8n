@@ -1528,7 +1528,7 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
       message = 'LLM request failed';
     }
     return [{ json: { valid: false, params: [request.raw_post_id, 'llm-extract-' + request.external_post_id, message, JSON.stringify({ response }), 'x:' + request.external_post_id, 1000, request.workflow_run_id, errorClass]${retryK2 ? `,
-      ...(k2Response ? { retry_request: { ...request, body: { ...request.body, model: 'local/qwen3.8-27b' } } } : {}),
+      ...(k2Response ? { retry_request: { ...request, body: { ...request.body, model: 'local/qwen4-35b-a3b' } } } : {}),
     ` : ''} } }];` : `    return [{ json: { valid: false, params: [request.raw_post_id, 'llm-schema-' + request.external_post_id, 'Malformed or schema-invalid LLM response', JSON.stringify({ response }), 'x:' + request.external_post_id, 1000, request.workflow_run_id] } }];`}
   }
   if (!parsed.transfer_related) return [{ json: { valid: true, ignored: true, raw_post_id: request.raw_post_id, params: [request.raw_post_id] } }];

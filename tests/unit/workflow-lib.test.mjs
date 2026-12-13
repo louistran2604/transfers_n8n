@@ -2767,12 +2767,12 @@ test('generated monitor retries invalid K2 responses once and keeps the original
   assert.deepEqual(initial.map(({ json }) => json.valid), [false, false, true, false, false]);
   const prepared = await run('Prepare local Qwen retries', initial);
   assert.deepEqual(prepared.map(({ json }) => json), requests.slice(0, 2).map(({ json }) => ({
-    ...json, body: { ...json.body, model: 'local/qwen3.8-27b' },
+    ...json, body: { ...json.body, model: 'local/qwen4-35b-a3b' },
   })));
   assert.equal(requests[0].json.body.model, 'transfers-n8n');
   const local = await run('Validate local Qwen retry', [
-    response('qwen3.8-27b', 'malformed', 'stop', 1),
-    response('qwen3.8-27b', transfer, 'stop', 0),
+    response('qwen4-35b-a3b', 'malformed', 'stop', 1),
+    response('qwen4-35b-a3b', transfer, 'stop', 0),
   ], { 'Prepare local Qwen retries': prepared });
   const finalized = await run('Finalize extraction responses', local, {
     ...inputNodes, 'Validate extraction response': initial,
@@ -2785,7 +2785,7 @@ test('generated monitor retries invalid K2 responses once and keeps the original
   const firstOnly = await run('Validate extraction response', [response(k2, 'malformed')], {
     'Build extraction request': requests.slice(0, 1),
   });
-  const retryFailed = await run('Validate local Qwen retry', [response('qwen3.8-27b', '', 'stop', 0, 503)], {
+  const retryFailed = await run('Validate local Qwen retry', [response('qwen4-35b-a3b', '', 'stop', 0, 503)], {
     'Prepare local Qwen retries': prepared.slice(0, 1),
   });
   const [allFailed] = await run('Finalize extraction responses', retryFailed, {

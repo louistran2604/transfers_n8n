@@ -1,0 +1,16 @@
+[Unit]
+Description=Transfer extraction Qwen4 inference
+After=network.target
+
+[Service]
+Type=simple
+User=louistran
+EnvironmentFile=-/etc/transfers-qwen4.env
+ExecStart=/usr/bin/bash /home/louistran/projects/transfers_n8n/deploy/qwen4/start-basalt.sh
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -81,7 +81,7 @@ EXTRACTION_WORKFLOW=/tmp/transfers-baseline-workflow.json node tests/extraction/
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
-`post`, `post_url`, `reviewed_by`, optional workflow `source` metadata, and
+`post`, `post_url`, `reviewed_by`, optional `posted_at` and workflow `source` metadata, and
 `expected` with `transfer_related` and `reports`. Label each report with
 `player_name`, `classification`, `destination_club_name`, and
 `completion_claim`. Include explicit nullable club, fee, currency and

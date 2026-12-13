@@ -31,8 +31,8 @@ export async function evaluate([mode, target, model], env = {}) {
       }
     }
   }
-  const inputs = fixtures.map(({ id, post, post_url, source }) => ({ json: {
-    raw_post_id: id, external_post_id: id, content: post, post_url, ...source,
+  const inputs = fixtures.map(({ id, post, post_url, posted_at, source }) => ({ json: {
+    ...source, raw_post_id: id, external_post_id: id, content: post, post_url, posted_at,
   } }));
   const requests = await build({ all: () => inputs }, () => ({ isExecuted: true, first: () => ({ json: context }) }), {});
   const variant = env.EXTRACTION_VARIANT ?? 'prompt';

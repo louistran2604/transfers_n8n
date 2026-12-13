@@ -1,0 +1,109 @@
+# Qwen4 fallback candidate
+
+The launcher reuses Basalt v0.7.3, its bundled Python environment, the
+existing CUDA runtime, and `Qwen4-35B-A3B-NVFP4.basalt` from
+`~/projects/qwen4_inference`. The expected pack SHA-256 is
+`09bc931b1a7b8e2544fcc2b9d8c567f72e778fd4b4cbad0d7c21f7a74e3d07c0`.
+Reuse the existing pack in place. Its experiment directory also contains
+the original benchmark records.
+
+## Isolated checks
+
+With no other inference model drawing on the GPU, use an unused loopback
+port. The launcher defaults to port 8081 for the eventual cutover, so
+always override it for testing.
+
+```sh
+BASALT_PORT=18084 bash deploy/qwen4/start-basalt.sh
+```
+
+In a second shell:
+
+```sh
+curl --fail --silent http://127.0.0.1:18084/health
+curl --fail --silent http://127.0.0.1:18084/v1/models
+node tests/extraction/evaluate.mjs live http://127.0.0.1:18084/v1 qwen4-35b-a3b
+```
+
+Verify cold startup with a first chat request and idle wake with another
+request after `/health` shows `loaded:false`. With `--lazy`, HTTP readiness
+and loaded-model readiness are separate states. A healthy unloaded API
+must remain eligible to receive the request that wakes it.
+
+In isolated tests at a 3584 MiB reserve, two lazy starts reported the
+model without loading it, then served the first chat through 9Router in
+17.5–20.7 seconds. Two simultaneous short requests completed with one
+active slot. Basalt unloaded after about 30 seconds idle and the combo
+woke it in 14.3–18.8 seconds. After stopping Basalt, 9Router surfaced
+the connection error as HTTP 503 and placed the alias on 30 seconds of
+cooldown. Basalt accepted direct requests again before the cooldown
+expired. Check both direct and gateway requests during recovery.
+
+The generated monitor, its K2 retry, and backfill Code nodes were replayed
+against the isolated router and Basalt using two historical examples from
+the unit tests. The monitor preserved a same-club extension and a completed
+signing pending official announcement. Both reached the expected backfill
+payload in memory. This did not exercise PostgreSQL or the n8n process.
+
+The full 19-fixture batch through the isolated combo at a 3584 MiB reserve
+was schema-valid on every response, with a median of 1.77 s, p95 of 7.54 s,
+and at least 4015 MiB free VRAM sampled during the run. It passed 16/19
+original labels and 17/19 proposed labels. Both missing-club and misleading
+wording cases reappeared as false negatives. Basalt logged inputs up to
+3798 tokens while the gateway reported up to 5798. Use Basalt's token count
+to make context decisions.
+
+A follow-up diagnosis stopped when a host GPU sample reached 138 MiB
+free. The existing fallback port was listening afterward. Treat the
+successful isolated reserve readings as results for those runs and
+schedule further tests with exclusive access to inference GPU capacity.
+
+Use a disposable 9Router data directory to test a custom OpenAI-compatible
+provider with chat completions at `http://127.0.0.1:18084/v1`. Register
+`qwen4-35b-a3b` under provider prefix `local`. For combo testing, use two
+local stubs before the Basalt route so a forced fallback cannot send
+traffic to Gemini or K2. The installed 9Router 0.5.75 forwarded
+`temperature`, `max_tokens`, `stream`, and `response_format` but omitted
+`reasoning_effort` in the capture test. The launcher sets the Basalt
+default to `none`. Verify empty reasoning fields and zero reasoning
+tokens at both endpoints.
+
+Watch whole-card free VRAM and host memory and swap activity. The
+original 3072 MiB reserve crossed the sampled 2048 MiB VRAM floor
+during a fresh startup. The launcher defaults to 4096 MiB. Use
+`BASALT_RESERVE_MIB` for an explicitly monitored comparison. A successful
+stress test must include startup, a representative extraction workload,
+and queued requests.
+
+Use `tests/e2e/run.sh` for the disposable n8n and PostgreSQL checks.
+Keep the production combo, workflows, database, and webhooks outside the
+test. The container test still needs Docker access. The reviewed held-out
+comparison and no-delivery production-data shadow replay are also pending.
+
+## Cutover and rollback
+
+Use these steps only after the shadow evaluation passes and cutover is
+approved.
+
+1. Save the active monitor and backfill versions and the existing 9Router
+   provider configuration and combo. Record the Qwen3.8 Compose settings.
+2. Stop the old local container and start the reviewed
+   `transfers-qwen4.service` on port 8081. The unit assumes the current
+   user and checkout path. Optional paths and port can be set in
+   `/etc/transfers-qwen4.env` using the launcher environment variable
+   names. Verify the model ID, then test a cold chat completion.
+3. Keep the custom provider on `http://127.0.0.1:8081/v1`. Update the
+   local entry in the combo and the generated workflow together.
+   In 9Router, the combo order should be `gemini/gemini-3.8-flash`,
+   `ifm/IFM/K2-Horizon-375B-A23B`, then `local/qwen4-35b-a3b`. The
+   generated monitor's K2 validation retry uses the same local alias.
+4. Verify both fallback paths with isolated replay before resuming live
+   traffic. Verify boot startup during an approved reboot window and
+   observe the local fallback before considering retirement.
+
+To roll back, pause the extraction schedule through the supported n8n
+controls, stop Basalt, and restore the previous Compose service on port
+8081. Restore the 9Router model entry `local/qwen3.8-27b` and the saved
+workflow versions. Perform a no-delivery extraction through the restored
+alias before resuming the schedule. Keep both models and the prior
+configuration available throughout observation.

@@ -101,7 +101,7 @@ curl --fail --silent --show-error \
   http://127.0.0.1:20128/v1/models | jq -r '.data[].id' | grep 'gemini-3.8-flash'
 ```
 
-n8n sends model `transfers-n8n` (a 9Router fallback combo: Gemini 3.8 Flash first, then the local Qwen3.8-27B fallback) with the extraction schema inline in the prompt, requesting one raw JSON object per post.
+n8n sends model `transfers-n8n` to 9Router with the extraction schema inline in the prompt, requesting one raw JSON object per post. The provider order is Gemini 3.8 Flash, IFM K2 Horizon, then local Qwen. See the [Qwen4 fallback candidate](deploy/qwen4/README.md) for isolated evaluation and cutover instructions.
 
 ### 4. Generate the workflows and start n8n
 
@@ -410,7 +410,8 @@ tree -a -L 4 \
 │   │   │       └── fixtures/         # Offline provider response fixtures
 │   │   └── twscrape/                 # Private X collection service and tests
 │   │       └── tests/                # Collector service tests
-│   ├── qwen3.8-27b/                  # Local Qwen3.8-27B fallback (9Router combo's second slot)
+│   ├── qwen3.8-27b/                  # Existing local fallback and rollback deployment
+│   ├── qwen4/                        # Basalt fallback candidate
 │   │   ├── models/                   # Downloaded GGUF model files
 │   │   ├── scripts/                  # Model download, extraction, and server checks
 │   │   └── tests/                    # Extraction fixtures
@@ -436,6 +437,7 @@ Detailed guides:
 - [PostgreSQL persistence](database/README.md)
 - [n8n deployment, enrichment rollout, and rollback](deploy/n8n/README.md)
 - [Local Qwen3.8-27B fallback deployment](deploy/qwen3.8-27b/README.md)
+- [Qwen4 fallback candidate and rollback](deploy/qwen4/README.md)
 - [Complete test suite](tests/README.md)
 
 ## Current limitations
