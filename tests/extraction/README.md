@@ -177,9 +177,43 @@ sessions. The sampled subset and direct route do not establish production
 latency. Two reporter-completion claims exceeded the reference's evidence
 threshold. Neither claimed an official announcement. One case said that the
 player had arrived to sign and the other described an agreed move with a
-medical still pending. The remaining 71 cases and the isolated Qwen3.8
-baseline are pending an exclusive GPU window. The baseline also requires
-interactive Docker authorization.
+medical still pending.
+
+### Completed Qwen4 historical replay
+
+The exclusive GPU window completed the remaining 71 Qwen4 requests. The
+104-case report combines those results with the earlier 33 at the same
+5120 MiB reserve, 8K context, and generated request settings.
+
+| Measure | Qwen4 |
+| --- | ---: |
+| Raw JSON | 104/104 |
+| Model schema checks | 99/104 |
+| Workflow schema checks | 103/104 |
+| Full case checks | 71/104 |
+| Transfer detection precision, recall, and F1 | 0.979 each |
+| Classification | 37/50 labeled reports |
+| Player / destination club | 44/50 / 34/50 labeled reports |
+| Current club | 22/33 labeled reports |
+| Fee and currency | 6/6 labeled reports each |
+| Direct median / p95 | 1.01 s / 3.97 s |
+
+The remaining schema failure omitted a required loan date key. Six
+`reporter_done` claims exceeded the reference's completion threshold.
+None of those six asserted an official announcement. One was the false
+positive on a women's signing. The small contract samples matched one
+of one labeled expiry dates and one of two labeled durations. Outputs
+contained no reasoning. Maximum input length was 4075 tokens. During the
+71-request run the host sampled at least 3205 MiB free VRAM and 4277 MiB
+available RAM, with approximately 5 MiB of swap-ins and 6 MiB of swap-outs.
+
+The Qwen3.8 isolated automatic placement test reached 8K readiness with
+at least 4270 MiB free VRAM before a competing endpoint interrupted its
+first extraction. The maintenance runner restored the existing container
+after a child-process sudo failure blocked the next baseline attempt.
+The existing container was already restarting before it was paused. Its
+health check did not recover during the verification period. A paired
+semantic baseline and a healthy fallback recovery remain open.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
