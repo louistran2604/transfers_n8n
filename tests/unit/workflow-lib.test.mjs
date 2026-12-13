@@ -371,6 +371,41 @@ test('Extraction contract requires month precision for move and contract dates a
   }
 });
 
+test('generated extraction keeps reports with bare years by normalizing the affected dates to null', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const backfill = JSON.parse(await readFile(new URL('../../workflow/football-transfer-probability-backfill.json', import.meta.url), 'utf8'));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const fields = ['move_effective_on', 'contract_expires_on', 'loan_ends_on'];
+  const request = { json: { raw_post_id: '1', external_post_id: '1', body: { messages: [{
+    role: 'user', content: 'Destination FC is in talks for Álvaro Test of Test FC, who is under contract until 2029.',
+  }] } } };
+  const bareYears = evidenceReport({ move_effective_on: '2027', contract_expires_on: '2029', loan_ends_on: '2028' });
+  const preciseDates = evidenceReport({ move_effective_on: '2027-06', contract_expires_on: '2029-06-30', loan_ends_on: '2028-01-31' });
+  const { contract_expires_on: _missing, ...incomplete } = bareYears;
+  for (const [definition, name] of [
+    [workflow, 'Validate extraction response'], [workflow, 'Validate local Qwen retry'],
+    [backfill, 'Validate backfill extraction response'],
+  ]) {
+    const { jsCode } = definition.nodes.find((node) => node.name === name).parameters;
+    const validate = new AsyncFunction('$input', '$', jsCode);
+    const parse = async (report) => {
+      const content = JSON.stringify({ transfer_related: true, reports: [report] });
+      const [output] = await validate({ all: () => [{ json: { choices: [{ message: { content } }] } }] },
+        () => ({ all: () => [request] }));
+      return output.json;
+    };
+    const normalized = await parse(bareYears);
+    assert.equal(normalized.valid, true, name);
+    assert.deepEqual(fields.map((field) => normalized.report[field]), [null, null, null], name);
+    const precise = await parse(preciseDates);
+    assert.equal(precise.valid, true, name);
+    assert.deepEqual(fields.map((field) => precise.report[field]), fields.map((field) => preciseDates[field]), name);
+    for (const invalid of [incomplete, { ...bareYears, contract_expires_on: 2029 }, { ...bareYears, loan_ends_on: '2028-01' }]) {
+      assert.equal((await parse(invalid)).valid, false, name);
+    }
+  }
+});
+
 test('connected future permanent and loan reports inherit digest worthiness', () => {
   const connected = [
     evidenceReport({

@@ -883,6 +883,22 @@ function isNullableCurrency(value) {
   return value === null || (typeof value === 'string' && ISO_CURRENCY.test(value));
 }
 
+export function normalizeExtractionDates(value) {
+  if (!value || !Array.isArray(value.reports)) return value;
+  return {
+    ...value,
+    reports: value.reports.map((report) => {
+      if (!report || typeof report !== 'object' || Array.isArray(report)) return report;
+      const normalized = { ...report };
+      for (const field of ['move_effective_on', 'contract_expires_on', 'loan_ends_on']) {
+        const date = report[field];
+        if (typeof date === 'string' && /^[0-9]{4}$/.test(date)) normalized[field] = null;
+      }
+      return normalized;
+    }),
+  };
+}
+
 export function validateExtractionResponse(value) {
   const canonical = canonicalizeExtractionResponse(value);
   const errors = [];

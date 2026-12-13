@@ -2,8 +2,10 @@
 
 The 19 regression fixtures retain the original expected labels. The evaluator
 runs the checked-in monitor's request builder and validator in memory. It
-reports raw JSON separately from schema validity and scores the regression
-labels as they were scored in the first Qwen4 benchmark.
+reports raw JSON (`rawJson`), model schema compliance before date
+normalization (`rawSchemaValid`), and workflow schema compliance after
+normalization (`schemaValid`). It retains the original regression labels
+from the first Qwen4 benchmark.
 
 ```sh
 node tests/extraction/evaluate.mjs replay /path/to/results.jsonl
@@ -150,12 +152,34 @@ fields. Ten of the 19 original fixtures finished and passed before the
 existing fallback interrupted the test. The run sampled at least 5107 MiB
 free VRAM and 6303 MiB available RAM. The prompt trial was discarded.
 
-In an offline replay, replacing only bare-year date strings with `null`
-yielded ten schema passes and seven full case passes. Remaining errors
-included a club and classification mismatch, a stated day reduced to
-month precision, and an invented loan end day. The replay changed the
-captured responses for diagnosis. The extraction validator still rejects
-bare years and incomplete required fields.
+The staged parser now converts bare-year strings in the three date fields
+to `null` before strict validation. Replaying the ten original date trial
+responses through the generated workflow yielded ten schema passes and
+seven full case passes. Remaining errors included a club and classification
+mismatch, a stated day reduced to month precision, and an invented loan end
+day. The earlier 23 historical responses produced 22 workflow schema
+passes and 16 full case passes. The response missing `loan_ends_on` still
+failed. All 19 saved gateway regression responses passed schema validation.
+
+An isolated resume collected 10 additional historical responses at the
+same 5120 MiB reserve before the existing fallback became active. Scoring
+the same 33 responses with and without date normalization gave these results:
+
+| Measure | Previous parser | Date normalization |
+| --- | ---: | ---: |
+| Model schema checks | 31/33 | 31/33 |
+| Workflow schema checks | 31/33 | 32/33 |
+| Full case checks | 22/33 | 22/33 |
+| Transfer detection F1 | 0.923 | 0.963 |
+
+The 33 requests had a median of 0.84 s and p95 of 5.92 s across two
+sessions. The sampled subset and direct route do not establish production
+latency. Two reporter-completion claims exceeded the reference's evidence
+threshold. Neither claimed an official announcement. One case said that the
+player had arrived to sign and the other described an agreed move with a
+medical still pending. The remaining 71 cases and the isolated Qwen3.8
+baseline are pending an exclusive GPU window. The baseline also requires
+interactive Docker authorization.
 
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original

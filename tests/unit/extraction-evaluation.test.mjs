@@ -51,7 +51,7 @@ test('reviewed ordinary talks require both the classification and the stage', as
   }
 });
 
-test('held-out labels accept workflow club aliases and score only reviewed fields', async () => {
+test('held-out scoring uses normalized club names and dates and tracks raw schema failures', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'transfer-alias-review-'));
   try {
     const corpus = join(dir, 'corpus.json');
@@ -59,17 +59,21 @@ test('held-out labels accept workflow club aliases and score only reviewed field
     const examples = JSON.parse(await readFile(new URL('../extraction/examples.json', import.meta.url)));
     const output = examples.find(({ output }) => output.reports[0]?.stage_signal === 'talks').output;
     output.reports[0].destination_club_name = 'Bayer Leverkusen';
+    output.reports[0].contract_expires_on = '2029';
     await writeFile(corpus, JSON.stringify([{
       id: 'alias', post: 'Bayer 04 Leverkusen are in talks with Milltown about Ryan Osorio.',
       post_url: 'https://example.com/1', reviewed_by: 'unit-test',
       expected: { transfer_related: true, reports: [{
         player_name: 'Ryan Osorio', destination_club_name: 'Bayer 04 Leverkusen',
-        classification: 'rumor', completion_claim: 'none',
+        classification: 'rumor', completion_claim: 'none', contract_expires_on: null,
       }] },
     }]));
     await writeFile(records, JSON.stringify({ case: 'alias', answer: JSON.stringify(output), finish: 'stop' }));
     const result = await evaluate(['replay', records], { EXTRACTION_CORPUS: corpus });
     assert.equal(result.passed, 1);
+    assert.equal(result.rawSchemaValid, 0);
+    assert.equal(result.schemaValid, 1);
+    assert.equal(result.fields.contract_expires_on.correct, 1);
     assert.equal(result.fields.destination_club_name.correct, 1);
     assert.equal(result.fields.current_club_name, undefined);
   } finally {

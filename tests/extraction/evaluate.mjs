@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { canonicalizeReport, loadEntityAliases, validateExtractionResponse } from '../../workflow/lib.mjs';
+import { canonicalizeReport, loadEntityAliases, normalizeExtractionDates, validateExtractionResponse } from '../../workflow/lib.mjs';
 
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'));
 export async function evaluate([mode, target, model], env = {}) {
@@ -127,8 +127,11 @@ export async function evaluate([mode, target, model], env = {}) {
     const response = { model: record.model, choices: [{ message: { content: record.answer }, finish_reason: record.finish }] };
     const processed = await validate({ all: () => [{ json: { statusCode: record.status ?? 200, body: response } }] },
       () => ({ all: () => [requests[index]] }));
-    const validation = validateExtractionResponse(parsed);
-    const schemaValid = validation.valid && processed.every(({ json }) => json.valid);
+    const workflowValid = processed.every(({ json }) => json.valid);
+    const rawSchemaValid = validateExtractionResponse(parsed).valid;
+    const normalized = workflowValid ? normalizeExtractionDates(parsed) : parsed;
+    const validation = validateExtractionResponse(normalized);
+    const schemaValid = validation.valid && workflowValid;
     const errors = [...validation.errors];
     if (validation.valid && !schemaValid) errors.push('workflow rejected the response');
     if (record.finish !== 'stop') errors.push('incomplete response');
@@ -144,7 +147,7 @@ export async function evaluate([mode, target, model], env = {}) {
         if (!parsed.reports.some((report) => report.player_name === name)) errors.push('missing player ' + name);
       }
       if (expected.first) {
-        const first = parsed.reports[0];
+        const first = normalized.reports[0];
         const scored = first && canonicalize ? canonicalizeReport(first, aliases) : first;
         for (const [field, value] of Object.entries(expected.first)) {
           fieldChecks.push({ field, expected: value, actual: scored?.[field] });
@@ -174,10 +177,10 @@ export async function evaluate([mode, target, model], env = {}) {
     const proposedPolicyPassed = errors.length === 0
       && fieldChecks.every(({ field, actual, expected: want }) => (policyFields[field] ?? [want]).includes(actual))
       && Object.entries(policyFields).every(([field, allowed]) => fieldChecks.some((check) => check.field === field)
-        || allowed.includes(parsed?.reports[0]?.[field]));
+        || allowed.includes(normalized?.reports[0]?.[field]));
     errors.push(...wrong.map(({ field }) => field + ' mismatch'));
     results.push({
-      id, rawJson: raw !== undefined, schemaValid, errors, fieldChecks, falseConfirmations, proposedPolicyPassed,
+      id, rawJson: raw !== undefined, rawSchemaValid, schemaValid, errors, fieldChecks, falseConfirmations, proposedPolicyPassed,
       extraReports: expected.reports ? unmatched.length : undefined,
       expectedTransfer: expected.transfer_related, detectedTransfer: schemaValid && reports.length > 0,
       seconds: record.seconds, promptTokens: record.usage?.prompt_tokens, retried: record.retried === true,
@@ -201,7 +204,8 @@ export async function evaluate([mode, target, model], env = {}) {
   return {
     corpus: digest(fixtures), workflow: digest(workflow), requestSet: digest(requests.map(({ json }) => json.body)),
     variant, expected: fixtures.length, attempted: results.length, retries: count((r) => r.retried),
-    rawJson: count((r) => r.rawJson), schemaValid: count((r) => r.schemaValid), passed: count((r) => !r.errors.length),
+    rawJson: count((r) => r.rawJson), rawSchemaValid: count((r) => r.rawSchemaValid),
+    schemaValid: count((r) => r.schemaValid), passed: count((r) => !r.errors.length),
     proposedPolicyPasses: env.EXTRACTION_CORPUS ? null : count((r) => r.proposedPolicyPassed),
     detection: { tp, fp, fn, precision: ratio(tp, tp + fp), recall: ratio(tp, tp + fn), f1: ratio(2 * tp, 2 * tp + fp + fn) },
     fields, falseConfirmations: env.EXTRACTION_CORPUS ? results.reduce((total, r) => total + r.falseConfirmations, 0) : null,
