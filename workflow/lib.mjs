@@ -894,6 +894,11 @@ export function normalizeExtractionDates(value) {
         const date = report[field];
         if (typeof date === 'string' && /^[0-9]{4}$/.test(date)) normalized[field] = null;
       }
+      // A same-club contract renewal has no loan end date.
+      if (report.classification === 'contract_renewal' && report.move_type === 'unknown'
+          && !Object.hasOwn(report, 'loan_ends_on')) {
+        normalized.loan_ends_on = null;
+      }
       return normalized;
     }),
   };

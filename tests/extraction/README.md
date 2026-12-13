@@ -248,6 +248,15 @@ with six positives, and cannot establish full-corpus accuracy parity.
 The raw captures and paired score reports are under
 `/tmp/transfers-qwen4-evidence-benchmark/maintenance-0e1q92l_`.
 
+The revised workflow fills an omitted `loan_ends_on` with `null` for a
+same-club renewal and validates the resulting object. Replaying the saved
+104 responses exercises that change and raises workflow schema compliance
+from 103 to 104, with raw schema compliance still 99. The recovered renewal
+still carries incorrect official-announcement wording in that capture.
+The prompt now asks for explicit completion evidence and distinguishes an
+agreed transfer from a completed signing. Fresh inference is needed to
+measure that prompt change.
+
 Use `EXTRACTION_CORPUS=/path/to/reviewed.json` to run a separately reviewed
 held-out set. The file is a JSON array. Each case has an `id`, original
 `post`, `post_url`, `reviewed_by`, optional `posted_at` and workflow `source` metadata, and

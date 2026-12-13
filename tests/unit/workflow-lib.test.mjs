@@ -371,7 +371,7 @@ test('Extraction contract requires month precision for move and contract dates a
   }
 });
 
-test('generated extraction keeps reports with bare years by normalizing the affected dates to null', async () => {
+test('generated extraction normalizes bare years and an inapplicable renewal loan date', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const backfill = JSON.parse(await readFile(new URL('../../workflow/football-transfer-probability-backfill.json', import.meta.url), 'utf8'));
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
@@ -382,6 +382,8 @@ test('generated extraction keeps reports with bare years by normalizing the affe
   const bareYears = evidenceReport({ move_effective_on: '2027', contract_expires_on: '2029', loan_ends_on: '2028' });
   const preciseDates = evidenceReport({ move_effective_on: '2027-06', contract_expires_on: '2029-06-30', loan_ends_on: '2028-01-31' });
   const { contract_expires_on: _missing, ...incomplete } = bareYears;
+  const { loan_ends_on: _loanDate, ...missingLoanDate } = evidenceReport({ contract_expires_on: '2029' });
+  const renewal = { ...missingLoanDate, classification: 'contract_renewal', move_type: 'unknown' };
   for (const [definition, name] of [
     [workflow, 'Validate extraction response'], [workflow, 'Validate local Qwen retry'],
     [backfill, 'Validate backfill extraction response'],
@@ -400,7 +402,13 @@ test('generated extraction keeps reports with bare years by normalizing the affe
     const precise = await parse(preciseDates);
     assert.equal(precise.valid, true, name);
     assert.deepEqual(fields.map((field) => precise.report[field]), fields.map((field) => preciseDates[field]), name);
-    for (const invalid of [incomplete, { ...bareYears, contract_expires_on: 2029 }, { ...bareYears, loan_ends_on: '2028-01' }]) {
+    const normalizedRenewal = await parse(renewal);
+    assert.equal(normalizedRenewal.valid, true, name);
+    assert.equal(normalizedRenewal.report.loan_ends_on, null, name);
+    assert.equal(normalizedRenewal.report.contract_expires_on, null, name);
+    for (const invalid of [incomplete, { ...bareYears, contract_expires_on: 2029 },
+      { ...bareYears, loan_ends_on: '2028-01' }, missingLoanDate,
+      { ...missingLoanDate, classification: 'loan', move_type: 'loan' }, { ...renewal, loan_ends_on: false }]) {
       assert.equal((await parse(invalid)).valid, false, name);
     }
   }
