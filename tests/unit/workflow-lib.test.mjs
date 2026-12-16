@@ -2896,9 +2896,25 @@ test('generated monitor retries invalid K2 responses once and keeps the original
     'Build extraction request': requests.slice(2, 3), 'Validate extraction response': healthy,
   }), healthy);
   const retryPaths = workflow.connections['Retry K2 extraction?'].main;
-  assert.deepEqual(retryPaths.map(([connection]) => connection.node), ['Retry extraction via local Qwen', 'Finalize extraction responses']);
+  assert.deepEqual(retryPaths.map(([connection]) => connection.node), ['Batch local Qwen retries', 'Finalize extraction responses']);
+  for (const [batch, extract, validate] of [
+    ['Batch extraction requests', 'Extract via LLM', 'Validate extraction response'],
+    ['Batch local Qwen retries', 'Retry extraction via local Qwen', 'Validate local Qwen retry'],
+  ]) {
+    assert.equal(find(batch).type, 'n8n-nodes-base.splitInBatches');
+    assert.equal(find(batch).parameters.batchSize, 4);
+    assert.deepEqual(workflow.connections[batch].main.map(([connection]) => connection.node), [validate, extract]);
+    assert.equal(workflow.connections[extract].main[0][0].node, batch);
+  }
   assert.equal(find('Retry extraction via local Qwen').retryOnFail, undefined);
   assert.equal(workflow.connections['Validate local Qwen retry'].main[0][0].node, 'Finalize extraction responses');
+  const batchedResponses = requests.map((_, index) => ({
+    ...response(k2, ignored),
+    pairedItem: { item: index % 4, sourceOverwrite: { previousNode: 'Extract via LLM', previousNodeRun: Math.floor(index / 4) } },
+  }));
+  const batched = await run('Validate extraction response', batchedResponses, inputNodes);
+  assert.deepEqual(batched.map(({ json }) => json.raw_post_id), requests.map(({ json }) => json.raw_post_id));
+  await assert.rejects(run('Validate extraction response', batchedResponses.slice(0, 4), inputNodes), /response count/);
 });
 
 test('generated twscrape adapter preserves string IDs, keeps quoted posts, filters retweets, and tolerates partial failures', async () => {

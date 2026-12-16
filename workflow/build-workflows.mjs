@@ -1497,8 +1497,10 @@ const nullableCurrency = (value) => value === null || (typeof value === 'string'
 const nullableDate = (value) => value === null || (typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(value));
 const nullableMonthOrDate = (value) => value === null || (typeof value === 'string' && /^\\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\\d|3[01]))?$/.test(value));
 const nullableBoolean = (value) => value === null || typeof value === 'boolean';
-${forMonitor ? 'const outcomes = ' : 'return '}$input.all().flatMap((item, index) => {
-  const requestIndex = item.pairedItem?.item ?? index;
+${forMonitor ? `const responses = $input.all();
+if (responses.length !== requests.length) throw new Error('Extraction response count does not match request count');
+const outcomes = responses` : 'return $input.all()'}.flatMap((item, index) => {
+  ${forMonitor ? '// Loop Over Items appends responses in order and links each one to its batch-local index.\n  ' : ''}const requestIndex = ${forMonitor ? 'item.pairedItem?.sourceOverwrite ? index : (item.pairedItem?.item ?? index)' : 'item.pairedItem?.item ?? index'};
   const request = requests[requestIndex]?.json;
   if (!request?.raw_post_id) throw new Error('Missing extraction request metadata for response item ' + index);
   const response = item.json.body ?? item.json;
@@ -2361,6 +2363,7 @@ function mainWorkflow({ registry, prompt, schema }) {
   const sampleSource = registry.find((source) => source.external_account_id === '242077026');
   if (!sampleSource) throw new Error('Adam Crafton is missing from the source registry');
   const schemaJson = JSON.stringify(schema);
+  const extractionBatchParameters = { batchSize: 4 };
   const extractionHttpParameters = {
     method: 'POST', url: '={{ $env.LLM_CHAT_COMPLETIONS_URL || "http://host.docker.internal:20128/v1/chat/completions" }}', sendHeaders: true,
     headerParameters: { parameters: [
@@ -2488,6 +2491,7 @@ return $input.all().map((item) => ({ json: {
   source: { external_account_id: item.json.external_account_id, username: item.json.username, display_name: item.json.display_name, priority_rank: Number(item.json.priority_rank), reliability_score: Number(item.json.reliability_score), seed_reliability: Number(item.json.seed_reliability), publisher_group_key: item.json.publisher_group_key, source_kind: item.json.source_kind, is_aggregator: item.json.is_aggregator, is_official: item.json.is_official },
   body: { model: 'transfers-n8n', temperature: 0, max_tokens: 2048, stream: false, messages: [{ role: 'system', content: prompt + '\\n\\nReturn only raw JSON with no markdown fences that conforms exactly to this JSON Schema:\\n' + JSON.stringify(schema) }, { role: 'user', content: item.json.content }], response_format: { type: 'json_object' } }
 } }));`),
+    node('Batch extraction requests', 'n8n-nodes-base.splitInBatches', [1110, -180], extractionBatchParameters, { typeVersion: 3 }),
     httpNode('Extract via LLM', [1200, -40], extractionHttpParameters, { continueOnFail: true, retryOnFail: true, maxTries: 3, waitBetweenTries: 1000 }),
     codeNode('Validate extraction response', [1420, -40], extractionParseCode({ forMonitor: true, retryK2: true })),
     codeNode('Prepare local Qwen retries', [1420, 200], `
@@ -2496,6 +2500,7 @@ const retries = $input.all().flatMap(({ json }, index) => json.retry_request
   : []);
 return retries.length ? retries : [{ json: {} }];`),
     node('Retry K2 extraction?', 'n8n-nodes-base.if', [1640, 200], { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, conditions: [{ leftValue: '={{ $json.raw_post_id !== undefined }}', rightValue: true, operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' } }, { typeVersion: 2.2 }),
+    node('Batch local Qwen retries', 'n8n-nodes-base.splitInBatches', [1840, 540], extractionBatchParameters, { typeVersion: 3 }),
     httpNode('Retry extraction via local Qwen', [1860, 400], extractionHttpParameters, { continueOnFail: true }),
     codeNode('Validate local Qwen retry', [2080, 400], extractionParseCode({ forMonitor: true, requestsNode: 'Prepare local Qwen retries' })),
     codeNode('Finalize extraction responses', [2300, 400], `
@@ -2653,12 +2658,14 @@ return [{ json: { params: [request.digest_delivery_id, status, String(response?.
     'Bypass processed-post Redis cache': { main: [[{ node: 'Persist raw posts', type: 'main', index: 0 }]] },
     'Load sample collected X posts': { main: [[{ node: 'Persist raw posts', type: 'main', index: 0 }]] },
     'Persist raw posts': { main: [[{ node: 'Build extraction request', type: 'main', index: 0 }]] },
-    'Build extraction request': { main: [[{ node: 'Extract via LLM', type: 'main', index: 0 }]] },
-    'Extract via LLM': { main: [[{ node: 'Validate extraction response', type: 'main', index: 0 }]] },
+    'Build extraction request': { main: [[{ node: 'Batch extraction requests', type: 'main', index: 0 }]] },
+    'Batch extraction requests': { main: [[{ node: 'Validate extraction response', type: 'main', index: 0 }], [{ node: 'Extract via LLM', type: 'main', index: 0 }]] },
+    'Extract via LLM': { main: [[{ node: 'Batch extraction requests', type: 'main', index: 0 }]] },
     'Validate extraction response': { main: [[{ node: 'Prepare local Qwen retries', type: 'main', index: 0 }]] },
     'Prepare local Qwen retries': { main: [[{ node: 'Retry K2 extraction?', type: 'main', index: 0 }]] },
-    'Retry K2 extraction?': { main: [[{ node: 'Retry extraction via local Qwen', type: 'main', index: 0 }], [{ node: 'Finalize extraction responses', type: 'main', index: 0 }]] },
-    'Retry extraction via local Qwen': { main: [[{ node: 'Validate local Qwen retry', type: 'main', index: 0 }]] },
+    'Retry K2 extraction?': { main: [[{ node: 'Batch local Qwen retries', type: 'main', index: 0 }], [{ node: 'Finalize extraction responses', type: 'main', index: 0 }]] },
+    'Batch local Qwen retries': { main: [[{ node: 'Validate local Qwen retry', type: 'main', index: 0 }], [{ node: 'Retry extraction via local Qwen', type: 'main', index: 0 }]] },
+    'Retry extraction via local Qwen': { main: [[{ node: 'Batch local Qwen retries', type: 'main', index: 0 }]] },
     'Validate local Qwen retry': { main: [[{ node: 'Finalize extraction responses', type: 'main', index: 0 }]] },
     'Finalize extraction responses': { main: [[{ node: 'Extraction response valid', type: 'main', index: 0 }]] },
     'Extraction response valid': { main: [[{ node: 'Transfer related', type: 'main', index: 0 }], [{ node: 'Record extraction failure', type: 'main', index: 0 }]] },
