@@ -1,0 +1,15 @@
+[Unit]
+Description=Publish transfer digest status for mining cooldowns
+After=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/transfers-digest-status.py
+RuntimeDirectory=transfers-digest-status
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

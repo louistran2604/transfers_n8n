@@ -105,6 +105,21 @@ Collection can wait for X's timeline rate limit to reset. Each source has up to 
 
 The digest considers revisions saved during the current run and looks back across one missed six-hour slot. Existing eligibility and delivery history still determine what gets sent.
 
+### Mining cooldown status
+
+The optional `transfers-digest-status.service` reads the existing transfer run records and the collector's private `/health` endpoint. It logs when collection is waiting for an X timeline cooldown, when it resumes, and when the digest finishes. Check the current status without triggering a digest:
+
+```sh
+cat /run/transfers-digest-status/status
+journalctl -u transfers-digest-status.service -n 10 --no-pager
+```
+
+The file contains a phase and a Unix expiry time. `waiting_for_x`, `collecting`, and `processing` hold mining. The host checks every 10 seconds and publishes each reading for 40 seconds. A stuck run record ages out after one hour. If only the collector status is unavailable, a current run still holds mining and appears as `processing`.
+
+`mining-monitor.patch` applies to the Pearl and Quantus monitor scripts under `~/docker/crypto-mining`. It keeps all four 20-minute cooling breaks. After any break, either monitor pauses a running miner or holds an already stopped miner as long as it sees a fresh busy status. Mining resumes through the existing price, VRAM, and manual-stop checks. A missing or expired status falls back to those checks and the regular cooling schedule.
+
+Run `bash deploy/n8n/tests/check-mining-monitors.sh` from the repository root to test the patch on copies of the monitor scripts, with simulated mining and no delivery. For an approved rollout, install `mining-digest-status.py` as the root-owned `/usr/local/libexec/transfers-digest-status.py` and install the unit in `/etc/systemd/system/`. Save the monitor scripts and check the patch with `patch --dry-run -p1` from the mining directory. Verify the collector image and status publisher before applying the patch and restarting the two affected monitors. To undo the integration, restore those scripts, restart their monitors, and disable and stop `transfers-digest-status.service`.
+
 The named `n8n-ftm-sofascore-cache` volume preserves the raw provider cache when the service is recreated or upgraded. The other persistent volumes are `n8n-ftm-data` for n8n state and `n8n-ftm-twscrape-accounts` for collector account state:
 
 ```bash

@@ -1,0 +1,73 @@
+--- a/pearl-mining/vram_monitor.sh
++++ b/pearl-mining/vram_monitor.sh
+@@ -11,6 +11,7 @@
+ HYSTERESIS="${HYSTERESIS:-2}"         # consecutive low polls before resume
+ SCHEDULE_PAUSE_SECONDS=1200             # 20-minute football-digest pause
+ SCHEDULE_BOUNDARIES=(0 21600 43200 64800)
++DIGEST_STATUS_FILE="${DIGEST_STATUS_FILE:-/run/transfers-digest-status/status}"
+
+ PRICE_THRESHOLD="${PRICE_THRESHOLD:-0.9}"
+ PRICE_POLL_SECONDS="${PRICE_POLL_SECONDS:-60}"
+@@ -208,12 +209,22 @@
+ }
+
+ monitor_poll() {
+-    local now="${1:-$(date +%s)}" running
++    local now="${1:-$(date +%s)}" running pause_reason="" digest_phase digest_expiry
+     if schedule_window_active "$now"; then
++        pause_reason="scheduled football digest pause"
++    elif read -r digest_phase digest_expiry _ 2>/dev/null < "$DIGEST_STATUS_FILE" \
++        && [[ "$digest_expiry" =~ ^[0-9]{1,10}$ ]] && (( now < 10#$digest_expiry )); then
++        case "$digest_phase" in
++            waiting_for_x) pause_reason="transfer digest waiting for X timeline cooldown" ;;
++            collecting|processing) pause_reason="transfer digest $digest_phase" ;;
++        esac
++    fi
++
++    if [[ -n "$pause_reason" ]]; then
+         low_count=0
+         running="$(container_state)"
+         if [[ "$running" == "true" ]]; then
+-            stop_miner "scheduled football digest pause" || true
++            stop_miner "$pause_reason" || true
+         fi
+         return 0
+     fi
+--- a/quantus-mining/vram_monitor.sh
++++ b/quantus-mining/vram_monitor.sh
+@@ -16,6 +16,7 @@
+ HYSTERESIS="${HYSTERESIS:-2}"
+ SCHEDULE_PAUSE_SECONDS=1200
+ SCHEDULE_BOUNDARIES=(0 21600 43200 64800)
++DIGEST_STATUS_FILE="${DIGEST_STATUS_FILE:-/run/transfers-digest-status/status}"
+
+ # QTC gate is intentionally fixed at the requested USD 40 threshold.
+ PRICE_THRESHOLD=40
+@@ -242,15 +243,25 @@
+
+
+ monitor_poll() {
+-    local now="${1:-$(date +%s)}" running
++    local now="${1:-$(date +%s)}" running pause_reason="" digest_phase digest_expiry
+     if [[ -e "$START_MARKER" ]]; then
+         low_count=0
+         return 0
+     fi
+     if schedule_window_active "$now"; then
++        pause_reason="scheduled 20-minute pause"
++    elif read -r digest_phase digest_expiry _ 2>/dev/null < "$DIGEST_STATUS_FILE" \
++        && [[ "$digest_expiry" =~ ^[0-9]{1,10}$ ]] && (( now < 10#$digest_expiry )); then
++        case "$digest_phase" in
++            waiting_for_x) pause_reason="transfer digest waiting for X timeline cooldown" ;;
++            collecting|processing) pause_reason="transfer digest $digest_phase" ;;
++        esac
++    fi
++
++    if [[ -n "$pause_reason" ]]; then
+         low_count=0
+         if stack_running; then
+-            stop_miner "scheduled 20-minute pause" || true
++            stop_miner "$pause_reason" || true
+         fi
+         return 0
+     fi

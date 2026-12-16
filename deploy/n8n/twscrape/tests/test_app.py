@@ -116,8 +116,8 @@ class TwscrapeServiceTests(unittest.IsolatedAsyncioTestCase):
         next_available = AsyncMock(return_value="11:15:00")
 
         class FakeWaitingAPI:
-            def __init__(self, db_path, **options):
-                self.pool = AccountsPool(db_path, **options)
+            def __init__(self, pool):
+                self.pool = pool
                 self.pool.get_for_queue = probe
                 self.pool.next_available_at = next_available
 
@@ -140,6 +140,40 @@ class TwscrapeServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["posts"]), 1)
         self.assertEqual(probe.await_count, 3)
         self.assertGreater(app.PER_SOURCE_TIMEOUT_SECONDS, app.ACCOUNT_WAIT_SECONDS)
+
+    async def test_status_reports_explicit_cooldown_and_resumes(self):
+        pool = app.TimelinePool()
+        pool.stats = AsyncMock(return_value={"active": 1})
+        collector = app.Collector(SimpleNamespace(pool=pool))
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def collect(sources, limit):
+            entered.set()
+            await release.wait()
+            return {"posts": [], "errors": []}
+
+        collector.collect = collect
+        request = SimpleNamespace(app={"api": collector.api, "collector": collector},
+                                  json=AsyncMock(return_value={"sources": [source()]}))
+
+        async def status():
+            return json.loads((await app.health_handler(request)).body)
+
+        self.assertEqual((await status())["collection"], "idle")
+        task = asyncio.create_task(app.collect_handler(request))
+        await entered.wait()
+        with patch.object(AccountsPool, "lock_until", new_callable=AsyncMock) as lock:
+            await pool.lock_until(app.ACCOUNT_NAME, "UserTweets", 1200, 3)
+            lock.assert_awaited_once_with(app.ACCOUNT_NAME, "UserTweets", 1200, 3)
+        with patch.object(app, "time", return_value=900):
+            self.assertEqual((await status())["collection"], "waiting_for_x")
+            self.assertEqual((await status())["retry_at"], "1970-01-01T00:20:00Z")
+        with patch.object(app, "time", return_value=1200):
+            self.assertEqual((await status())["collection"], "collecting")
+        release.set()
+        await task
+        self.assertEqual((await status())["collection"], "idle")
 
     async def test_collection_deadline_keeps_finished_sources(self):
         class FakeStalledAPI(FakeAPI):

@@ -5,11 +5,12 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from datetime import datetime, timezone
+from time import time
 from typing import Any
 
 from aiohttp import web
 from twscrape import API
-from twscrape.accounts_pool import NoAccountError
+from twscrape.accounts_pool import AccountsPool, NoAccountError
 
 
 ACCOUNT_NAME = "dedicated-x-account"
@@ -134,10 +135,21 @@ def source_error(source: dict[str, str], code: str, message: str, retryable: boo
     }
 
 
+class TimelinePool(AccountsPool):
+    timeline_retry_at = 0
+
+    async def lock_until(self, username: str, queue: str, unlock_at: int, req_count: int = 0):
+        await super().lock_until(username, queue, unlock_at, req_count)
+        # twscrape also locks accounts during ordinary requests, via a different method.
+        if username == ACCOUNT_NAME and queue == "UserTweets":
+            self.timeline_retry_at = unlock_at
+
+
 class Collector:
     def __init__(self, api: API, concurrency: int = REQUEST_CONCURRENCY):
         self.api = api
         self.semaphore = asyncio.Semaphore(concurrency)
+        self.active_collections = 0
 
     async def collect_source(self, source: dict[str, str], limit: int) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         try:
@@ -207,12 +219,13 @@ async def configure_account(api: API, auth_token: str, ct0: str) -> None:
 async def on_startup(app: web.Application) -> None:
     auth_token = required_environment("TWSCRAPE_AUTH_TOKEN")
     ct0 = required_environment("TWSCRAPE_CT0")
-    api = API(
+    pool = TimelinePool(
         ACCOUNT_DB_PATH,
         raise_when_no_account=True,
         wait_timeout=ACCOUNT_WAIT_SECONDS,
         wait_interval=1,
     )
+    api = API(pool)
     await configure_account(api, auth_token, ct0)
     app["collector"] = Collector(api)
     app["api"] = api
@@ -224,15 +237,28 @@ async def collect_handler(request: web.Request) -> web.Response:
         sources, limit = validate_collect_request(body)
     except (json.JSONDecodeError, ValueError):
         return web.json_response({"error": {"code": "invalid_request", "message": "Invalid collection request"}}, status=400)
-    result = await request.app["collector"].collect(sources, limit)
+    collector = request.app["collector"]
+    collector.active_collections += 1
+    try:
+        result = await collector.collect(sources, limit)
+    finally:
+        collector.active_collections -= 1
     return web.json_response(result)
 
 
 async def health_handler(request: web.Request) -> web.Response:
-    stats = await request.app["api"].pool.stats()
+    pool = request.app["api"].pool
+    stats = await pool.stats()
     active_accounts = int(stats.get("active", 0))
     status = 200 if active_accounts else 503
-    return web.json_response({"status": "ok" if active_accounts else "unavailable", "active_accounts": active_accounts}, status=status)
+    result = {"status": "ok" if active_accounts else "unavailable", "active_accounts": active_accounts}
+    phase = "idle"
+    if request.app["collector"].active_collections:
+        phase = "collecting"
+        if active_accounts == 1 and pool.timeline_retry_at > time():
+            phase = "waiting_for_x"
+            result["retry_at"] = as_utc_iso(datetime.fromtimestamp(pool.timeline_retry_at, timezone.utc))
+    return web.json_response({**result, "collection": phase}, status=status)
 
 
 def create_app() -> web.Application:
