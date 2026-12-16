@@ -101,6 +101,10 @@ docker compose exec -T twscrape python -c "import urllib.request; print(urllib.r
 
 If the account expires, update only the ignored cookie variables and recreate `twscrape` with `docker compose --profile twscrape up -d --wait --build --force-recreate twscrape`. Keep its SQLite volume; it preserves account state, and startup reactivates a persisted account when needed.
 
+Collection can wait for X's timeline rate limit to reset. Each source has up to 16 minutes of account wait time, and the whole request stops after 45 minutes with any completed sources and errors. The n8n request gives the collector ten extra seconds to return the result.
+
+The digest considers revisions saved during the current run and looks back across one missed six-hour slot. Existing eligibility and delivery history still determine what gets sent.
+
 The named `n8n-ftm-sofascore-cache` volume preserves the raw provider cache when the service is recreated or upgraded. The other persistent volumes are `n8n-ftm-data` for n8n state and `n8n-ftm-twscrape-accounts` for collector account state:
 
 ```bash

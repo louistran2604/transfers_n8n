@@ -3233,7 +3233,7 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.match(collectorNode.parameters.jsCode, /X_COLLECTOR/);
   assert.match(twscrapeBuilderNode.parameters.jsCode, /limit: 20/);
   assert.match(twscrapeNode.parameters.url, /TWSCRAPE_BASE_URL/);
-  assert.equal(twscrapeNode.parameters.options.timeout, 310000);
+  assert.equal(twscrapeNode.parameters.options.timeout, (45 * 60 + 10) * 1000);
   assert.match(twscrapeParserNode.parameters.jsCode, /Build twscrape collect request/);
   assert.match(twscrapeParserNode.parameters.jsCode, /twscrape collection failed/);
   assert.match(collectorNode.parameters.jsCode, /twscrape/);
@@ -3332,8 +3332,8 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.match(candidatesNode.parameters.query, /'statistics'/);
   assert.match(candidatesNode.parameters.query, /current\.season_state = 'latest_completed'/);
   assert.match(candidatesNode.parameters.query, /DISTINCT ON \(transfer_report_id\)/);
-  assert.match(candidatesNode.parameters.query, /r\.created_at >= \$1::timestamptz/);
-  assert.match(candidatesNode.parameters.query, /r\.created_at <= \$2::timestamptz/);
+  assert.match(candidatesNode.parameters.query, /r\.created_at >= \$1::timestamptz - interval '6 hours'/);
+  assert.match(candidatesNode.parameters.query, /r\.created_at <= statement_timestamp\(\)/);
   assert.match(candidatesNode.parameters.query, /sent_delivery\.sent_at >= CURRENT_TIMESTAMP - interval '7 days'/);
   assert.match(contextNode.parameters.query, /SELECT DISTINCT value::text::bigint AS transfer_report_id/);
   assert.match(contextNode.parameters.query, /requested_input\.transfer_report_id = tr\.id/);

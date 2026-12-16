@@ -16,8 +16,10 @@ ACCOUNT_NAME = "dedicated-x-account"
 ACCOUNT_DB_PATH = "/data/accounts.db"
 MAX_POSTS_PER_SOURCE = 20
 REQUEST_CONCURRENCY = 2
-PER_SOURCE_TIMEOUT_SECONDS = 30
-RUN_TIMEOUT_SECONDS = 300
+# A single X account can spend about 15 minutes waiting for its timeline quota to reset.
+ACCOUNT_WAIT_SECONDS = 16 * 60
+PER_SOURCE_TIMEOUT_SECONDS = ACCOUNT_WAIT_SECONDS + 30
+RUN_TIMEOUT_SECONDS = 45 * 60
 DECIMAL_ID = re.compile(r"^\d+$")
 
 
@@ -208,7 +210,7 @@ async def on_startup(app: web.Application) -> None:
     api = API(
         ACCOUNT_DB_PATH,
         raise_when_no_account=True,
-        wait_timeout=10,
+        wait_timeout=ACCOUNT_WAIT_SECONDS,
         wait_interval=1,
     )
     await configure_account(api, auth_token, ct0)

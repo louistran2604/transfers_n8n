@@ -1070,8 +1070,8 @@ LEFT JOIN LATERAL (
   LIMIT 1
 ) latest_attempt ON true
 WHERE di.id IS NULL
-  AND r.created_at >= $1::timestamptz
-  AND r.created_at <= $2::timestamptz
+  AND r.created_at >= $1::timestamptz - interval '6 hours'
+  AND r.created_at <= statement_timestamp()
   AND (r.snapshot->>'probability_status' IS DISTINCT FROM 'active_scored'
     OR $3::text = 'active')
   AND NOT EXISTS (SELECT 1 FROM pending_candidates)
@@ -2444,7 +2444,7 @@ return [{ json: { sources, body: { sources: sources.map(({ source_id, username, 
     httpNode('Collect 20 X posts via twscrape', [500, -40], {
       method: 'POST', url: '={{ ($env.TWSCRAPE_BASE_URL || "http://twscrape:8080") + "/collect" }}', sendBody: true,
       contentType: 'json', specifyBody: 'json', jsonBody: '={{ JSON.stringify($json.body) }}',
-    }, { continueOnFail: true, requestOptions: { timeout: 310000 } }),
+    }, { continueOnFail: true, requestOptions: { timeout: (45 * 60 + 10) * 1000 } }),
     codeNode('Normalize twscrape posts', [720, -40], twscrapeParserCode()),
     node('Collected posts?', 'n8n-nodes-base.if', [900, -40], { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' }, conditions: [{ leftValue: '={{ $json.workflow_outcome !== "no_posts" }}', rightValue: true, operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' } }, { typeVersion: 2.2 }),
     codeNode('Load sample collected X posts', [320, 220], `

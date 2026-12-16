@@ -2,13 +2,16 @@ import asyncio
 import json
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from itertools import chain, repeat
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app
+from twscrape.accounts_pool import AccountsPool
 from twscrape.xclid import get_scripts_list
 
 
@@ -105,6 +108,52 @@ class TwscrapeServiceTests(unittest.IsolatedAsyncioTestCase):
             "retryable": True,
         }])
         self.assertEqual(api.limits, [(111, 20), (222, 20), (333, 20)])
+
+    async def test_collection_waits_for_a_timeline_quota_reset(self):
+        now = datetime(2026, 12, 16, 11, 0, tzinfo=timezone.utc)
+        account = SimpleNamespace(username="test-account")
+        probe = AsyncMock(side_effect=[None, None, account])
+        next_available = AsyncMock(return_value="11:15:00")
+
+        class FakeWaitingAPI:
+            def __init__(self, db_path, **options):
+                self.pool = AccountsPool(db_path, **options)
+                self.pool.get_for_queue = probe
+                self.pool.next_available_at = next_available
+
+            async def user_tweets(self, user_id, limit):
+                await self.pool.get_for_queue_or_wait("UserTweets")
+                yield FakeTweet("900000000000000001", "Transfer after quota reset")
+
+        with (
+            patch.object(app, "API", FakeWaitingAPI),
+            patch.object(app, "required_environment", return_value="test-cookie"),
+            patch.object(app, "configure_account", new_callable=AsyncMock),
+            patch("twscrape.accounts_pool.utc.now", side_effect=chain([now], repeat(now + timedelta(minutes=14)))),
+            patch("twscrape.accounts_pool.asyncio.sleep", new_callable=AsyncMock),
+        ):
+            started = {}
+            await app.on_startup(started)
+            result = await started["collector"].collect([source()], 20)
+
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(result["posts"]), 1)
+        self.assertEqual(probe.await_count, 3)
+        self.assertGreater(app.PER_SOURCE_TIMEOUT_SECONDS, app.ACCOUNT_WAIT_SECONDS)
+
+    async def test_collection_deadline_keeps_finished_sources(self):
+        class FakeStalledAPI(FakeAPI):
+            async def user_tweets(self, user_id, limit):
+                if user_id == 333:
+                    await asyncio.Event().wait()
+                async for tweet in super().user_tweets(user_id, limit):
+                    yield tweet
+
+        with patch.object(app, "RUN_TIMEOUT_SECONDS", 0.01):
+            result = await app.Collector(FakeStalledAPI()).collect([source(), source("slow", "333")], 20)
+
+        self.assertEqual(len(result["posts"]), 2)
+        self.assertEqual([(error["source_id"], error["code"]) for error in result["errors"]], [("slow", "run_timeout")])
 
     async def test_startup_reactivates_persisted_account_with_same_cookies(self):
         account = SimpleNamespace(

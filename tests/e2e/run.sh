@@ -3,9 +3,12 @@ set -eu
 
 root_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 compose_file="$root_dir/tests/e2e/compose.yaml"
+digest_window_dir=$(mktemp -d)
 
 cleanup() {
   docker compose -f "$compose_file" down --volumes --remove-orphans >/dev/null 2>&1 || true
+  rm -f "$digest_window_dir/query.sql" "$digest_window_dir/results.jsonl" "$digest_window_dir/workflow.json" "$digest_window_dir/n8n.log"
+  rmdir "$digest_window_dir"
 }
 trap cleanup EXIT INT TERM
 
@@ -17,6 +20,23 @@ docker compose -f "$compose_file" exec -T postgres psql --username transfers_e2e
 docker compose -f "$compose_file" run --rm --no-deps n8n import:workflow --input=/workflows/football-transfer-monitor-errors.json
 docker compose -f "$compose_file" run --rm --no-deps n8n import:workflow --input=/workflows/football-transfer-monitor.json
 docker compose -f "$compose_file" run --rm --no-deps n8n import:workflow --input=/workflows/football-transfer-probability-backfill.json
+
+node "$root_dir/tests/e2e/digest-window.mjs" sql > "$digest_window_dir/query.sql"
+docker compose -f "$compose_file" exec -T postgres psql -XAtq \
+  --username transfers_e2e --dbname transfers_e2e --set ON_ERROR_STOP=1 \
+  < "$digest_window_dir/query.sql" > "$digest_window_dir/results.jsonl"
+node "$root_dir/tests/e2e/digest-window.mjs" workflow "$digest_window_dir/results.jsonl" > "$digest_window_dir/workflow.json"
+chmod a+r "$digest_window_dir/workflow.json"
+docker compose -f "$compose_file" run --rm --no-deps \
+  -v "$digest_window_dir/workflow.json:/tmp/digest-window.json:ro" --entrypoint sh n8n -ec \
+  'n8n import:workflow --input=/tmp/digest-window.json && n8n execute --id=e2e-digest-window --rawOutput' \
+  > "$digest_window_dir/n8n.log" 2>&1 || { cat "$digest_window_dir/n8n.log"; exit 1; }
+if ! grep -Eq '"digest_window_passed"[[:space:]]*:[[:space:]]*true' "$digest_window_dir/n8n.log"; then
+  cat "$digest_window_dir/n8n.log"
+  exit 1
+fi
+echo 'Digest window and mock delivery passed.'
+
 docker compose -f "$compose_file" up -d --wait n8n
 node "$root_dir/tests/e2e/scenario.mjs"
 
