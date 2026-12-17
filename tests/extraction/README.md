@@ -213,8 +213,9 @@ first extraction. The maintenance runner restored the existing container
 after a child-process sudo failure blocked the next baseline attempt.
 The existing container was already restarting before it was paused. Its
 startup logs identified a CUDA allocation failure with all GPU layers
-forced. The fallback subsequently recovered using automatic placement, as
-verified by health, extraction, and [idle wake](../../deploy/qwen3.8-27b/README.md#4-health-gpu-and-vram-checks).
+forced. Health, extraction, and idle wake checks passed after switching
+the fallback to automatic placement. The legacy checks are available in
+the [Qwen3.8 recovery worktree](../../deploy/qwen4/README.md#restore-qwen38-after-retirement).
 
 ### Partial paired comparison
 

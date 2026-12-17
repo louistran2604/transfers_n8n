@@ -7,6 +7,31 @@ existing CUDA runtime, and `Qwen4-35B-A3B-NVFP4.basalt` from
 Reuse the existing pack in place. Its experiment directory also contains
 the original benchmark records.
 
+## Production setup
+
+Review `User` and `ExecStart` in `transfers-qwen4.service` for the deployment
+host before installing the unit. Override launcher paths or the VRAM
+reserve in `/etc/transfers-qwen4.env` if needed.
+
+```sh
+sudo install -m 0644 deploy/qwen4/transfers-qwen4.service /etc/systemd/system/transfers-qwen4.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now transfers-qwen4.service
+curl --fail --silent --show-error http://127.0.0.1:8081/health
+curl --fail --silent --show-error http://127.0.0.1:8081/v1/models
+```
+
+The launcher uses port 8081, 8K context, a 4096 MiB VRAM reserve, automatic
+expert caching, and one active inference slot. Reasoning is disabled.
+The model loads on the first request and unloads after 30 seconds idle.
+
+In 9Router, register `qwen4-35b-a3b` under the `local` provider at
+`http://127.0.0.1:8081/v1`. The `transfers-n8n` combo order is
+`gemini/gemini-3.8-flash`, `ifm/IFM/K2-Horizon-375B-A23B`, then
+`local/qwen4-35b-a3b`. The monitor uses the same local alias for K2
+validation retries. Use an isolated no-delivery extraction to check both
+routes before publishing a routing change.
+
 ## Isolated checks
 
 With no other inference model drawing on the GPU, use an unused loopback
@@ -124,26 +149,6 @@ workflow versions are:
 | Monitor | `77549115-6049-4b4e-84b3-16a97c33d3b7` | `6cf06d1b-bcca-4bec-bc54-ae4f69e1230a` |
 | Manual probability backfill | `7c8ac56d-fecd-4156-9ac2-7d4b7a6a8846` | `45465b98-ad75-4bc4-98a4-140a9a93cc6e` |
 
-
-Use these steps only after the shadow evaluation passes and cutover is
-approved.
-
-1. Save the active monitor and backfill versions and the existing 9Router
-   provider configuration and combo. Record the Qwen3.8 Compose settings.
-2. Stop the old local container and start the reviewed
-   `transfers-qwen4.service` on port 8081. The unit assumes the current
-   user and checkout path. Optional paths and port can be set in
-   `/etc/transfers-qwen4.env` using the launcher environment variable
-   names. Verify the model ID, then test a cold chat completion.
-3. Keep the custom provider on `http://127.0.0.1:8081/v1`. Update the
-   local entry in the combo and the generated workflow together.
-   In 9Router, the combo order should be `gemini/gemini-3.8-flash`,
-   `ifm/IFM/K2-Horizon-375B-A23B`, then `local/qwen4-35b-a3b`. The
-   generated monitor's K2 validation retry uses the same local alias.
-4. Verify both fallback paths with isolated replay before resuming live
-   traffic. Verify boot startup during an approved reboot window and
-   observe the local fallback before considering retirement.
-
 ### Restore Qwen3.8 after retirement
 
 On 18 December 2026, retirement removed the stopped `transfers-llama`
@@ -152,17 +157,24 @@ recovering 12.52 GiB. The no-delivery n8n check passed for both the live
 Qwen4 alias and the local retry. The deployment host records the result
 in `~/.local/state/transfers-qwen4/retire-qwen38-j_opoou0/report.json`.
 
-The Compose file, pinned downloader, tests, and cutover snapshots provide
-a recovery path. The original cutover rollback helper expects the old
-container ID.
+Recover the former deployment in a separate worktree from the last commit
+that contained it. The original cutover rollback helper expects the old
+container ID, so use the manual steps below.
 
-1. Before pausing any schedules, use the
-   [Qwen3.8 runbook](../qwen3.8-27b/README.md#2-download-the-model) to
-   download the pinned GGUF and verify its checksum.
+1. From the repository root, check out the recovery worktree and
+   download the pinned GGUF before pausing schedules. The downloader
+   verifies the checksum.
+
+   ```sh
+   git worktree add --detach ../transfers-qwen38-recovery 17499ecfab3c7073da7434be7aa761c999ac1d51
+   cd ../transfers-qwen38-recovery/deploy/qwen3.8-27b
+   ./scripts/download-model.sh
+   ```
+
 2. Save the current workflow publications and router configuration.
    Pause the monitor and wait for its in-progress runs and manual
    backfill to finish. Disable and stop `transfers-qwen4.service` before
-   reclaiming port 8081. From `deploy/qwen3.8-27b`, run
+   reclaiming port 8081. From the recovered `deploy/qwen3.8-27b`, run
    `sudo docker compose up -d --wait` to recreate `transfers-llama`.
    The Compose file sets `--gpu-layers auto`, `--fit-target 4096`, and
    `--fit-ctx 8192`. Verify `/health` and `/v1/models` on port 8081.

@@ -1,6 +1,6 @@
 # Football Transfer Monitor
 
-Self-hosted n8n pipeline that collects football-transfer posts from X, extracts structured reports through 9Router (Gemini), stores restart-safe revisions in PostgreSQL, and sends Discord digests.
+Self-hosted n8n pipeline that collects football-transfer posts from X, extracts structured reports through 9Router, stores restart-safe revisions in PostgreSQL, and sends Discord digests.
 
 The workflow runs at `00:00`, `06:00`, `12:00`, and `18:00` GMT+7. Each run reads the latest 20 posts from 79 configured sources.
 
@@ -10,7 +10,7 @@ The workflow runs at `00:00`, `06:00`, `12:00`, and `18:00` GMT+7. Each run read
 X accounts (twscrape)
   -> n8n filtering and normalization
   -> optional Upstash Redis processed-post lookup (live runs only)
-  -> 9Router Gemini extraction
+  -> 9Router extraction (Gemini, K2 Horizon, local Qwen4)
   -> PostgreSQL merge, revision, and delivery reservation
   -> optional Sofascore player enrichment
   -> Discord digest
@@ -22,7 +22,8 @@ The main workflow also has manual live and sample triggers. The sample trigger r
 | --- | --- |
 | n8n `2.31.6` plus external runner | Orchestration and JavaScript/Python task execution |
 | PostgreSQL 16 | Source posts, merged reports, revisions, retries, and delivery state |
-| 9Router plus Gemini | Hosted structured transfer extraction |
+| 9Router | Gemini 3.8 Flash, IFM K2 Horizon, and local Qwen4 extraction |
+| Basalt | Local Qwen4-35B-A3B fallback on port 8081 |
 | `twscrape` | X post collection |
 | Sofascore service | Optional player profile and statistics enrichment |
 
@@ -34,7 +35,8 @@ correctness and is not used by the Sofascore service.
 ## Requirements
 
 - Linux with Docker Engine and Docker Compose.
-- A running 9Router gateway with a Gemini-capable route and its API key.
+- A running 9Router gateway with the `transfers-n8n` combo and its API key.
+- For local fallback, a Basalt installation and the Qwen4 model pack. See the [Qwen4 runbook](deploy/qwen4/README.md).
 - Node.js 20 or newer for workflow generation and JavaScript tests.
 - `curl` and `jq` for gateway checks.
 - A dedicated X account's `auth_token` and `ct0` cookies, plus two Discord webhooks.
@@ -93,15 +95,19 @@ LLM_CHAT_COMPLETIONS_URL=http://host.docker.internal:20128/v1/chat/completions
 LLM_API_KEY=<nine-router-api-key>
 ```
 
-Verify the gateway exposes the extraction model before starting n8n:
+Verify the gateway exposes the combo and the direct local retry alias before starting n8n:
 
 ```bash
 curl --fail --silent --show-error \
   -H "Authorization: Bearer <nine-router-api-key>" \
-  http://127.0.0.1:20128/v1/models | jq -r '.data[].id' | grep 'gemini-3.8-flash'
+  http://127.0.0.1:20128/v1/models |
+  jq -e '[.data[].id] | index("transfers-n8n") != null and index("local/qwen4-35b-a3b") != null'
 ```
 
-n8n sends model `transfers-n8n` to 9Router with the extraction schema inline in the prompt, requesting one raw JSON object per post. The provider order is Gemini 3.8 Flash, IFM K2 Horizon, then local Qwen. See the [Qwen4 fallback](deploy/qwen4/README.md) for isolated evaluation and cutover instructions.
+n8n sends the extraction schema in the prompt and requests one JSON object per post.
+The combo tries Gemini 3.8 Flash, then IFM K2 Horizon, then local Qwen4.
+An invalid K2 extraction can trigger a direct Qwen4 retry. The scheduled
+monitor caps each extraction and retry stage at four requests in flight.
 
 ### 4. Generate the workflows and start n8n
 
@@ -243,6 +249,8 @@ docker compose -f deploy/n8n/compose.yaml ps n8n n8n-runner
 docker compose -f deploy/n8n/compose.yaml --profile twscrape ps twscrape
 docker compose -f deploy/n8n/compose.yaml --profile enrichment ps sofascore-enrichment
 curl --fail http://127.0.0.1:5678/healthz
+systemctl is-active transfers-qwen4.service
+curl --fail http://127.0.0.1:8081/health
 docker compose -f deploy/support/compose.yaml exec -T transfers-postgres \
   sh -c 'pg_isready --username "$POSTGRES_USER" --dbname "$POSTGRES_DB"'
 docker compose -f deploy/n8n/compose.yaml --profile enrichment exec -T sofascore-enrichment \
@@ -402,7 +410,7 @@ tree -a -L 4 \
 ├── database/                         # PostgreSQL schema, migrations, and SQL safety tests
 │   ├── migrations/                   # Ordered additive schema changes
 │   └── tests/                        # Transaction-rolled-back database regressions
-├── deploy/                           # Container definitions for each runtime component
+├── deploy/                           # Runtime deployment definitions
 │   ├── n8n/                          # n8n, external runner, X collector, and enrichment
 │   │   ├── runners/                  # Runner support files (currently empty)
 │   │   ├── sofascore/                # Private player-enrichment service
@@ -410,40 +418,37 @@ tree -a -L 4 \
 │   │   │       └── fixtures/         # Offline provider response fixtures
 │   │   └── twscrape/                 # Private X collection service and tests
 │   │       └── tests/                # Collector service tests
-│   ├── qwen3.8-27b/                  # Retained rollback deployment
-│   │   ├── models/                   # Existing GGUF model
-│   │   ├── scripts/                  # Model and server checks
-│   │   └── tests/                    # Compatibility checks
 │   ├── qwen4/                        # Basalt launcher and systemd unit
 │   └── support/                      # PostgreSQL Compose project
 ├── docs/                             # Human-maintained source documentation
-│   └── plans/                        # Planning artifacts (currently empty)
+│   └── plans/                        # Historical implementation plans
 ├── services/                         # Additional service placeholders
 │   └── transfermarkt-scraper/        # Reserved Transfermarkt scraper service
 ├── tests/                            # Cross-component test harnesses
 │   ├── docker/                       # Container smoke tests
 │   ├── e2e/                          # Isolated mock n8n end-to-end tests
 │   │   └── mock/                     # Mock HTTP dependencies
+│   ├── extraction/                   # Shared fixtures and evaluation harness
 │   ├── migrations/                   # Migration and generated-query checks
 │   └── unit/                         # Dependency-free JavaScript tests
 └── workflow/                         # Generator inputs, reusable logic, and n8n JSON
 ```
 
-Key root files: `README.md` is the operator guide, `AGENTS.md` is the repository work contract, and `LICENSE` is the project license. Generated workflow JSON belongs under `workflow/`; edit its source files and regenerate it instead of editing the JSON directly.
+The root README is the operator guide. To change workflow JSON, edit the generator inputs under `workflow/` and regenerate it.
 
 Detailed guides:
 
 - [Workflow generation and contracts](workflow/README.md)
 - [PostgreSQL persistence](database/README.md)
 - [n8n deployment, enrichment rollout, and rollback](deploy/n8n/README.md)
-- [Local Qwen3.8-27B fallback deployment](deploy/qwen3.8-27b/README.md)
 - [Qwen4 fallback and rollback](deploy/qwen4/README.md)
+- [Extraction evaluation and benchmarks](tests/extraction/README.md)
 - [Complete test suite](tests/README.md)
 
 ## Current limitations
 
 - Each collector requests only the latest 20 posts per account, so a long outage can miss older posts.
 - Live manual runs consume collector capacity and may send real Discord messages.
-- Extraction quality depends on the local model; malformed output is rejected by strict validation.
+- Extraction quality varies by provider. Strict validation rejects malformed output.
 - Sofascore data may be missing, ambiguous, stale, or unavailable; transfer delivery continues without it.
 - `unknown` Discord deliveries require human review because retrying could duplicate a message.
