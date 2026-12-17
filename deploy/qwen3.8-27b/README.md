@@ -1,13 +1,9 @@
 # llama.cpp service for n8n transfer extraction
 
-> **Standby role.** This stack is the second slot of the `transfers-n8n`
-> 9Router combo (Gemini 3.8 Flash answers first; this Qwen3.8-27B serves only
-> when Gemini is unavailable). 9Router reaches it as a custom OpenAI provider
-> at `http://127.0.0.1:8081/v1` with model ID `qwen3.8-27b` and no API key.
-> The model unloads after 30 idle seconds by design, so the first fallback
-> call of a run always pays one ~30-second reload.
+> **Legacy recovery service.** Production uses [Qwen4](../qwen4/README.md).
+> Follow its rollback procedure before starting Qwen3.8 on port 8081.
 
-This Compose project runs the production extraction model **Qwen3.8-27B** from
+This Compose project runs **Qwen3.8-27B** from
 the Unsloth **UD-Q3_K_XL** GGUF through the official llama.cpp CUDA 12 server.
 Reasoning is disabled and the extraction context is fixed at 8192 tokens. The
 host API is available only on localhost; containers on `transfers_net` use the
@@ -129,7 +125,7 @@ reloads the model without Docker-control permissions. The service remains
 offline, has no web UI, publishes only `127.0.0.1:8081`, and keeps the existing
 health check, security restrictions, `transfers_net`, and `llama` network alias.
 
-## Standby operating rules
+## Operating during recovery
 
 Forcing all model layers onto the GPU prevented automatic fitting and
 caused CUDA allocation errors during startup. The current settings let
@@ -138,7 +134,7 @@ The miner already stops itself for digest runs. Outside digest runs, start
 this stack while the miner is stopped and confirm health:
 
 ```bash
-docker compose up -d
+sudo docker compose up -d
 curl --fail http://127.0.0.1:8081/health
 ```
 
@@ -199,11 +195,10 @@ Host health/API: http://127.0.0.1:8081
 Model alias: qwen3.8-27b
 ```
 
-9Router reaches this stack as a custom OpenAI provider with base URL
-`http://127.0.0.1:8081/v1`, model ID `qwen3.8-27b`, and no API key. n8n never
-calls it directly; it goes through the `transfers-n8n` combo, which lists this
-model as `local/qwen3.8-27b`. No API key is required while access remains
-limited to localhost and `transfers_net`.
+During recovery, register `qwen3.8-27b` in 9Router as a custom OpenAI model
+at `http://127.0.0.1:8081/v1`. n8n uses 9Router for both the
+`transfers-n8n` combo and the direct local retry alias
+`local/qwen3.8-27b`. The llama.cpp endpoint itself needs no API key.
 
 ## Updating the pinned llama.cpp version
 

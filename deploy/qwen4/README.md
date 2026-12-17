@@ -101,20 +101,19 @@ and date payload handling on top of the existing n8n versions. It kept
 the live competition rule, schedules, and delivery settings. The manual
 backfill was published by exact version through the n8n server CLI.
 
-The service starts on port 8081 and is enabled at boot. The first actual
-reboot remains to be verified. The live gateway lists `local/qwen4-35b-a3b`
-and retains the Gemini, K2, local order. The old Qwen3.8 container and model
-remain available for rollback.
+The service starts on port 8081 and came back after the 16 December reboot.
+The live gateway lists `local/qwen4-35b-a3b` and retains the Gemini, K2,
+local order.
 
 The [production cutover evaluation](../../tests/extraction/README.md#production-cutover-verification)
-records the no-delivery checks. The 48-hour observation window ends on
-15 December 2026 at 19:24 ICT. It uses existing Basalt and 9Router records
-and passive endpoint checks. A one-shot user timer writes
-`observation-review.json` in the private cutover directory after the
-window ends. If the user manager stops before then, run the saved
-`observe-qwen4.py` with that directory as its argument. If scheduled
-traffic never selects the local fallback, record that coverage gap
-before deciding on retirement.
+records the no-delivery checks. The 48-hour observation ended on
+15 December 2026 at 19:24 ICT. Its passive checks recorded 236 successful
+Qwen4 gateway calls and no service restarts in `observation-review.json`.
+After the monitor limited extraction and local retries to four requests
+in flight, the 18 December midnight digest finished with full collection
+coverage and 274 valid results from 275 requests. Qwen4 had zero prompt
+evictions and the digest found no eligible updates to send. See
+`/run/transfers-extraction-verification/report.json` on the deployment host.
 
 On the deployment host, the private snapshots and cutover evidence are under
 `~/.local/state/transfers-qwen4/cutover-8p7sosyv/`. The saved production
@@ -145,34 +144,30 @@ approved.
    traffic. Verify boot startup during an approved reboot window and
    observe the local fallback before considering retirement.
 
-To roll back, pause the extraction schedule through the supported n8n
-controls, stop Basalt, and restore the previous Compose service on port
-8081. Restore the 9Router model entry `local/qwen3.8-27b` and the saved
-workflow versions. Perform a no-delivery extraction through the restored
-alias before resuming the schedule. Keep both models and the prior
-configuration available throughout observation.
+### Restore Qwen3.8 after retirement
 
-The cutover snapshot records the exact container to restart. Use the
-retained `transfers-llama` container with `--gpu-layers auto`,
-`--fit-target 4096`, and `--fit-ctx 8192`. Disable
-`transfers-qwen4.service` before starting Qwen3.8. Restore the custom
-model registration and combo from the saved 9Router snapshot with
-`local/qwen3.8-27b` last. Verify a no-delivery request through that
-alias before republishing the prior monitor version through n8n workflow
-history. Republish the manual backfill version with:
+Retirement targets the stopped `transfers-llama` container and the
+12.52 GiB GGUF under `deploy/qwen3.8-27b/models/`. The Compose file, pinned
+downloader, tests, and cutover snapshots provide a recovery path. The
+original cutover rollback helper expects the old container ID.
 
-```bash
-sudo docker exec -u node n8n-ftm n8n publish:workflow   --id=football-transfer-probability-backfill   --versionId=7c8ac56d-fecd-4156-9ac2-7d4b7a6a8846
-```
-
-Verify both version IDs after restoring and confirm the monitor's schedule
-is active. The private backup also includes the cutover helper:
-
-```bash
-snapshot="$HOME/.local/state/transfers-qwen4/cutover-8p7sosyv"
-/usr/bin/sudo -v && python3 "$snapshot/cutover-qwen4.py" rollback "$snapshot"
-```
-
-Resolve any recorded rollback error before declaring recovery complete.
-The helper performs a health and model check. Verify a no-delivery
-extraction through the restored alias when closing the rollback.
+1. Before pausing any schedules, use the
+   [Qwen3.8 runbook](../qwen3.8-27b/README.md#2-download-the-model) to
+   download the pinned GGUF and verify its checksum.
+2. Save the current workflow publications and router configuration.
+   Pause the monitor and wait for its in-progress runs and manual
+   backfill to finish. Disable and stop `transfers-qwen4.service` before
+   reclaiming port 8081. From `deploy/qwen3.8-27b`, run
+   `sudo docker compose up -d --wait` to recreate `transfers-llama`.
+   The Compose file sets `--gpu-layers auto`, `--fit-target 4096`, and
+   `--fit-ctx 8192`. Verify `/health` and `/v1/models` on port 8081.
+3. Restore the custom model registration from the private cutover
+   snapshot and set `local/qwen3.8-27b` as the final combo entry. In a
+   draft based on the latest monitor, use that alias for the direct
+   extraction retry. Keep the four-request batch limit and the digest
+   fixes. Check both live transfer workflow definitions for direct
+   Qwen4 routes and update them to the restored alias wherever needed.
+4. Run an isolated no-delivery extraction through the restored route
+   and validate the result before publishing and resuming the monitor.
+   If verification fails, stop the legacy container and restore the
+   saved Qwen4 configuration and publications before resuming.
