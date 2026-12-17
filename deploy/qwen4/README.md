@@ -146,10 +146,15 @@ approved.
 
 ### Restore Qwen3.8 after retirement
 
-Retirement targets the stopped `transfers-llama` container and the
-12.52 GiB GGUF under `deploy/qwen3.8-27b/models/`. The Compose file, pinned
-downloader, tests, and cutover snapshots provide a recovery path. The
-original cutover rollback helper expects the old container ID.
+On 18 December 2026, retirement removed the stopped `transfers-llama`
+container and `deploy/qwen3.8-27b/models/Qwen3.8-27B-UD-Q3_K_XL.gguf`,
+recovering 12.52 GiB. The no-delivery n8n check passed for both the live
+Qwen4 alias and the local retry. The deployment host records the result
+in `~/.local/state/transfers-qwen4/retire-qwen38-j_opoou0/report.json`.
+
+The Compose file, pinned downloader, tests, and cutover snapshots provide
+a recovery path. The original cutover rollback helper expects the old
+container ID.
 
 1. Before pausing any schedules, use the
    [Qwen3.8 runbook](../qwen3.8-27b/README.md#2-download-the-model) to
