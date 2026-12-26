@@ -1585,9 +1585,30 @@ export function recoverInterruptedDelivery(delivery) {
 export const REPORT_FIELD_NAMES = REPORT_FIELDS;
 export const EXTRACTION_REPORT_FIELD_NAMES = EXTRACTION_REPORT_FIELDS;
 
-export function sourceProvenance(report, source, post, reportCount) {
+export function sourceProvenance(report, source, post, reportCount, requests = []) {
   const unknown = { kind: 'unknown', origin: null, evidence: null };
-  if (reportCount !== 1 || /Quoted post:/i.test(post)) return unknown;
+  if (reportCount !== 1) return unknown;
+  const [body, quote, nested] = post.split(/Quoted post:/i);
+  if (nested !== undefined) return unknown;
+  const named = body.match(/\b[Aa]ccording to ([\p{Lu}][\p{L}.-]*(?: [\p{Lu}][\p{L}.-]*){0,4}),/u);
+  const speaker = body.match(/^[^\p{L}\n]*([\p{Lu}][\p{L}'’-]*(?: [\p{Lu}][\p{L}'’-]*){0,3})(?:(?: on |, sobre )[^:\n]{1,60}:\s*["“]|, [^,\n]{1,70}, says | have confirmed )/u);
+  const director = body.match(/\bdirector ([\p{Lu}][\p{L}'’-]+) announces /u);
+  const matches = [named, speaker, director].filter(Boolean);
+  if (matches.length > 1 || (body.match(/\baccording to\b/gi) ?? []).length > 1) return unknown;
+  if (matches.length) {
+    const [evidence, name] = matches[0];
+    const origin = name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    return { kind: 'citation', origin, evidence: evidence.trim() };
+  }
+  if (quote !== undefined) {
+    const evidence = quote.trim();
+    if (evidence.length < 40) return unknown;
+    const originals = requests.filter(({ json }) =>
+      json.body?.messages?.find(message => message.role === 'user')?.content?.trim() === evidence);
+    const author = originals.length === 1 && originals[0].json.source?.username;
+    if (!author || author.toLowerCase() !== source?.username?.toLowerCase()) return unknown;
+    return { kind: 'citation', origin: author.toLowerCase(), evidence };
+  }
   const citations = [...post.matchAll(/\b(?:according to|via|source:|as reported by)\s+@([a-z0-9_]{1,15})\b/gi)];
   if (citations.length === 1 && report.attribution_kind === 'cites_named_source') {
     const [evidence, handle] = citations[0];

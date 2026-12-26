@@ -1615,7 +1615,7 @@ ${forMonitor ? sourceProvenance.toString() + '\n' : ''}  const post = request.bo
     return { json: { valid: true, ignored: false, report: {
       ...report,
       raw_post_id: request.raw_post_id,
-${forMonitor ? '      external_post_id: request.external_post_id,\n      provenance: { ...sourceProvenance(report, request.source, post, parsed.reports.length), move_type: report.move_type },\n' : ''}      post_url: request.post_url,
+${forMonitor ? '      external_post_id: request.external_post_id,\n      provenance: { ...sourceProvenance(report, request.source, post, parsed.reports.length, requests), move_type: report.move_type },\n' : ''}      post_url: request.post_url,
       posted_at: request.posted_at,
       source: request.source,
       report_ordinal: reportIndex + 1,

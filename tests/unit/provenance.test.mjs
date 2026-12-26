@@ -56,3 +56,19 @@ test('review groups echoes, separates stages and withholds disputed claims', asy
   assert.ok(rows().every(row => row.review_priority === 'normal'));
   db.close();
 });
+
+test('named publications, speakers and exact self-quotes remain citations', () => {
+  const source = { username: 'Reporter' };
+  const text = 'The clubs agreed a fee but have yet to agree personal terms.';
+  const request = { json: { source, body: { messages: [{ role: 'user', content: text }] } } };
+  const resolve = (post, requests = []) => sourceProvenance({}, source, post, 1, requests);
+  assert.equal(resolve('According to Daily News, talks continue.').origin, 'daily news');
+  assert.equal(resolve('José Silva on talks: “We will see”').origin, 'jose silva');
+  assert.equal(resolve('Madrid City have confirmed the move.').origin, 'madrid city');
+  assert.equal(resolve('According to A, according to B, talks continue.').kind, 'unknown');
+  const quote = 'Update\nQuoted post:\n' + text;
+  assert.equal(resolve(quote, [request]).origin, 'reporter');
+  assert.equal(resolve(quote, [request]).kind, 'citation');
+  assert.equal(resolve(quote, [request, request]).kind, 'unknown');
+  assert.equal(resolve(quote + '!', [request]).kind, 'unknown');
+});
