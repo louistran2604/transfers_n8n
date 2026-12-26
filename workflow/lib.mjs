@@ -1584,3 +1584,23 @@ export function recoverInterruptedDelivery(delivery) {
 
 export const REPORT_FIELD_NAMES = REPORT_FIELDS;
 export const EXTRACTION_REPORT_FIELD_NAMES = EXTRACTION_REPORT_FIELDS;
+
+export function sourceProvenance(report, source, post, reportCount) {
+  const unknown = { kind: 'unknown', origin: null, evidence: null };
+  if (reportCount !== 1 || /Quoted post:/i.test(post)) return unknown;
+  const citations = [...post.matchAll(/\b(?:according to|via|source:|as reported by)\s+@([a-z0-9_]{1,15})\b/gi)];
+  if (citations.length === 1 && report.attribution_kind === 'cites_named_source') {
+    const [evidence, handle] = citations[0];
+    if (report.named_originator?.replace(/^@/, '').toLowerCase() === handle.toLowerCase()
+        && post.match(/@/g)?.length === 1) {
+      return { kind: 'citation', origin: handle.toLowerCase(), evidence };
+    }
+  }
+  const evidence = post.match(/\b(?:I can independently confirm|we have independently confirmed|our sources confirm|my sources confirm)\b/i)?.[0];
+  if (report.attribution_kind === 'original' && !report.named_originator && evidence
+      && source?.is_aggregator === false && source.username
+      && !/@|\b(?:according to|via|reported by|citing|per)\b/i.test(post)) {
+    return { kind: 'firsthand', origin: source.username.toLowerCase(), evidence };
+  }
+  return unknown;
+}

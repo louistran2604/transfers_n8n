@@ -10,6 +10,7 @@ import {
   COMPLETION_CLAIMS,
   loadEntityAliases,
   loadSourceRegistry,
+  sourceProvenance,
   normalizeExtractionDates,
   PERSONAL_TERMS_STATES,
   STAGE_SIGNALS,
@@ -1537,7 +1538,7 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
     ` : ''} } }];` : `    return [{ json: { valid: false, params: [request.raw_post_id, 'llm-schema-' + request.external_post_id, 'Malformed or schema-invalid LLM response', JSON.stringify({ response }), 'x:' + request.external_post_id, 1000, request.workflow_run_id] } }];`}
   }
   if (!parsed.transfer_related) return [{ json: { valid: true, ignored: true, raw_post_id: request.raw_post_id, params: [request.raw_post_id] } }];
-  const post = request.body?.messages?.find((message) => message.role === 'user')?.content ?? '';
+${forMonitor ? sourceProvenance.toString() + '\n' : ''}  const post = request.body?.messages?.find((message) => message.role === 'user')?.content ?? '';
   const clubKey = (value) => value.normalize('NFKD').replace(/\\p{M}/gu, '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
   const evidenceText = post.replace(/https?:\\/\\/\\S+/gi, ' ');
   const clubEvidence = ' ' + clubKey(evidenceText) + ' ';
@@ -1614,7 +1615,7 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
     return { json: { valid: true, ignored: false, report: {
       ...report,
       raw_post_id: request.raw_post_id,
-${forMonitor ? '      external_post_id: request.external_post_id,\n' : ''}      post_url: request.post_url,
+${forMonitor ? '      external_post_id: request.external_post_id,\n      provenance: { ...sourceProvenance(report, request.source, post, parsed.reports.length), move_type: report.move_type },\n' : ''}      post_url: request.post_url,
       posted_at: request.posted_at,
       source: request.source,
       report_ordinal: reportIndex + 1,
@@ -1650,7 +1651,7 @@ for (const reports of groups.values()) {
   const merged = { ...best };
   const conflicts = {};
   for (const field of Object.keys(best)) {
-    if (['raw_post_id', 'external_post_id', 'post_url', 'posted_at', 'source'].includes(field)) continue;
+    if (['raw_post_id', 'external_post_id', 'post_url', 'posted_at', 'source', 'provenance'].includes(field)) continue;
     const values = reports.map((report) => report[field]).filter((value) => value !== null && value !== undefined && value !== '');
     if (values.length && !evidenceFields.has(field)) merged[field] = values[0];
     const conflictValues = evidenceFields.has(field) ? reports.map((report) => report[field] ?? null) : values;
@@ -1686,6 +1687,7 @@ for (const reports of groups.values()) {
     sources: reports.map((report) => ({
       raw_post_id: String(report.raw_post_id), external_post_id: String(report.external_post_id ?? ''), posted_at: report.posted_at, post_url: report.post_url, source: report.source,
       report_ordinal: report.report_ordinal, extraction_schema_version: report.extraction_schema_version,
+      provenance: report.provenance,
       ...report.normalized_evidence,
       normalized_evidence: report.normalized_evidence,
     })),
