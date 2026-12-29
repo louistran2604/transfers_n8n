@@ -935,6 +935,7 @@ export function validateExtractionResponse(value) {
       for (const field of ['fee_amount', 'add_ons_amount', 'release_clause_amount', 'sell_on_percentage']) {
         if (!isNullableNumber(report[field]) || (report[field] !== null && report[field] < 0)) errors.push(`${label}.${field} must be non-negative number or null`);
       }
+      if (Number.isFinite(report.sell_on_percentage) && report.sell_on_percentage > 100) errors.push(`${label}.sell_on_percentage cannot exceed 100`);
       for (const field of ['fee_currency', 'add_ons_currency', 'release_clause_currency']) {
         if (!isNullableCurrency(report[field])) errors.push(`${label}.${field} must be ISO currency or null`);
       }
@@ -1494,32 +1495,50 @@ function enrichmentGroups(enrichment, now) {
     : null;
 
   return [
-    { priority: 1, displayOrder: 1, line: profileLine },
-    { priority: 2, displayOrder: 2, line: statisticsContextLine },
-    { priority: 3, displayOrder: 3, line: profileDetails.length ? `Details: ${profileDetails.join(' · ')}` : null },
-    { priority: 4, displayOrder: 4, line: lowerPriorityStatistics.length ? `Other: ${lowerPriorityStatistics.join(' · ')}` : null },
+    profileLine,
+    statisticsContextLine,
+    profileDetails.length ? `Details: ${profileDetails.join(' · ')}` : null,
+    lowerPriorityStatistics.length ? `Other: ${lowerPriorityStatistics.join(' · ')}` : null,
   ];
 }
 
-function digestStoryValue(report, now) {
-  const { transferLines, assessmentLines, sourceLine } = storySections(report);
-  const enrichmentHeading = '**Player profile & statistics**';
-  const accepted = [];
-  for (const group of enrichmentGroups(report.enrichment, now)) {
-    if (!group.line) continue;
-    const nextAccepted = [...accepted, group];
-    const enrichmentLines = nextAccepted
-      .toSorted((left, right) => left.displayOrder - right.displayOrder)
-      .map(({ line }) => line);
-    const candidate = [...transferLines, enrichmentHeading, ...enrichmentLines, ...assessmentLines, sourceLine].join('\n');
-    if (candidate.length > 1024) continue;
-    accepted.push(group);
+export function buildDigestEmbed(selected, title, now) {
+  const footerText = (count) => `${count} new material report${count === 1 ? '' : 's'}`;
+  const fields = [];
+  const stories = [];
+  let used = title.length;
+  for (const report of selected) {
+    if (fields.length >= 25) break;
+    const name = truncate(`${fields.length + 1}. ${report.player_name}`, 256);
+    const { transferLines, assessmentLines, sourceLine } = storySections(report);
+    const value = [...transferLines, ...assessmentLines, sourceLine].join('\n');
+    const next = used + name.length + value.length;
+    if (value.length > 1024 || next + footerText(fields.length + 1).length > 6000) continue;
+    used = next;
+    fields.push({ name, value, inline: false });
+    stories.push({ report, transferLines, assessmentLines, sourceLine });
   }
-  if (!accepted.length) return [...transferLines, ...assessmentLines, sourceLine].join('\n');
-  const enrichmentLines = accepted
-    .toSorted((left, right) => left.displayOrder - right.displayOrder)
-    .map(({ line }) => line);
-  return [...transferLines, enrichmentHeading, ...enrichmentLines, ...assessmentLines, sourceLine].join('\n');
+
+  // Reserve every transfer and source link before adding optional statistics.
+  const footer = { text: footerText(fields.length) };
+  let remaining = 6000 - used - footer.text.length;
+  for (const [index, { report, transferLines, assessmentLines, sourceLine }] of stories.entries()) {
+    const field = fields[index];
+    const accepted = ['**Player profile & statistics**'];
+    for (const line of enrichmentGroups(report.enrichment, now)) {
+      if (!line) continue;
+      const value = [...transferLines, ...accepted, line, ...assessmentLines, sourceLine].join('\n');
+      const extra = value.length - field.value.length;
+      if (value.length > 1024 || extra > remaining) continue;
+      remaining -= extra;
+      field.value = value;
+      accepted.push(line);
+    }
+  }
+  return {
+    embed: { title, color: 0x1d9bf0, fields, footer },
+    revisionIds: stories.map(({ report }) => report.revision_id),
+  };
 }
 
 export function selectDigestReports(reports, { entityAliases = EMPTY_ENTITY_ALIASES, now = Date.now() } = {}) {
@@ -1552,29 +1571,8 @@ export function buildDiscordDigest(reports, { windowStartedAt, windowEndedAt, en
   const selected = selectDigestReports(reports, { entityAliases, now });
   const range = windowStartedAt && windowEndedAt ? ` (${windowStartedAt} to ${windowEndedAt})` : '';
   const title = truncate(`Football transfer digest${range}`, 256);
-  const footerText = (count) => `${count} new material report${count === 1 ? '' : 's'}`;
-  const fields = [];
-  for (const report of selected) {
-    if (fields.length >= 25) break;
-    const name = truncate(`${fields.length + 1}. ${report.player_name}`, 256);
-    const value = digestStoryValue(report, Number(now));
-    const currentCharacters = title.length + footerText(fields.length).length
-      + fields.reduce((total, field) => total + field.name.length + field.value.length, 0);
-    const candidateCharacters = currentCharacters - footerText(fields.length).length
-      + footerText(fields.length + 1).length + name.length + value.length;
-    if (value.length > 1024 || candidateCharacters > 6000) continue;
-    fields.push({ name, value, inline: false });
-  }
-
-  return {
-    allowed_mentions: { parse: [] },
-    embeds: [{
-      title,
-      color: 0x1d9bf0,
-      fields,
-      footer: { text: footerText(fields.length) },
-    }],
-  };
+  const { embed } = buildDigestEmbed(selected, title, Number(now));
+  return { allowed_mentions: { parse: [] }, embeds: [embed] };
 }
 
 export function recoverInterruptedDelivery(delivery) {

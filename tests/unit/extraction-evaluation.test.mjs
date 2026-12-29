@@ -22,6 +22,12 @@ test('extraction replay counts fenced JSON separately and keeps partial coverage
     assert.equal(result.detection.fn, 1);
     assert.equal(result.medianSeconds, 2.5);
     assert.ok(result.results[1].errors.includes('incomplete response'));
+
+    await writeFile(path, JSON.stringify({ case: 'rumor', answer: '{"transfer_related":true,"reports":[]}', finish: 'stop' }));
+    const empty = await evaluate(['replay', path]);
+    assert.equal(empty.rawSchemaValid, 1);
+    assert.equal(empty.schemaValid, 0);
+    assert.ok(empty.results[0].errors.includes('transfer_related without a report'));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

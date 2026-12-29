@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AGREEMENT_STATES,
   ATTRIBUTION_KINDS,
+  buildDigestEmbed,
   CLAIM_STANCES,
   CLASSIFICATIONS,
   CLUB_AGREEMENT_STATES,
@@ -1157,17 +1158,25 @@ FROM result CROSS JOIN input;`.trim();
 
 function finalizeDeliverySql() {
   return `
-UPDATE digest_deliveries
-SET status = CASE
-      WHEN $2::integer BETWEEN 200 AND 299 THEN 'sent'
-      WHEN $2::integer = 0 THEN 'unknown'
-      ELSE 'failed'
-    END,
-    discord_message_id = CASE WHEN $2::integer BETWEEN 200 AND 299 THEN $3 ELSE NULL END,
-    response_payload = $4::jsonb,
-    sent_at = CASE WHEN $2::integer BETWEEN 200 AND 299 THEN CURRENT_TIMESTAMP ELSE NULL END
-WHERE id = $1::bigint
-RETURNING id::text AS digest_delivery_id, status, discord_message_id;`.trim();
+WITH delivery AS (
+  UPDATE digest_deliveries
+  SET status = CASE
+        WHEN $2::integer BETWEEN 200 AND 299 THEN 'sent'
+        WHEN $2::integer = 0 THEN 'unknown'
+        ELSE 'failed'
+      END,
+      discord_message_id = CASE WHEN $2::integer BETWEEN 200 AND 299 THEN $3 ELSE NULL END,
+      response_payload = $4::jsonb,
+      sent_at = CASE WHEN $2::integer BETWEEN 200 AND 299 THEN CURRENT_TIMESTAMP ELSE NULL END
+  WHERE id = $1::bigint
+  RETURNING id, status, discord_message_id
+)
+UPDATE workflow_runs AS run
+SET status = CASE WHEN delivery.status = 'sent' THEN 'succeeded' ELSE 'failed' END,
+    finished_at = CURRENT_TIMESTAMP
+FROM delivery
+WHERE run.id = $5::bigint
+RETURNING delivery.id::text AS digest_delivery_id, delivery.status, delivery.discord_message_id;`.trim();
 }
 
 function completeRunWithoutDeliverySql() {
@@ -1294,9 +1303,13 @@ function twscrapeParserCode() {
   return `
 const request = $('Build twscrape collect request').first().json;
 const sources = new Map((request.sources ?? []).map((source) => [String(source.source_id), source]));
-const response = $input.first()?.json?.body ?? $input.first()?.json ?? {};
-const posts = Array.isArray(response?.posts) ? response.posts : [];
-const errors = Array.isArray(response?.errors) ? response.errors : [];
+const result = $input.first()?.json ?? {};
+const status = Number(result.statusCode ?? 200);
+if (result.error || !Number.isInteger(status) || status < 200 || status >= 300) {
+  throw new Error('twscrape collection failed' + (status >= 300 ? ' (HTTP ' + status + ')' : ''));
+}
+const { posts, errors } = result.body ?? result;
+if (!Array.isArray(posts) || !Array.isArray(errors)) throw new Error('twscrape collection failed: invalid response');
 const sourceIds = [...sources.keys()];
 const failedSourceIds = new Set(errors.map((error) => String(error?.source_id ?? '')).filter(Boolean));
 if (!posts.length && sourceIds.length && sourceIds.every((sourceId) => failedSourceIds.has(sourceId))) {
@@ -1518,7 +1531,7 @@ ${retryK2 ? `  const statusCode = item.json.statusCode ?? 200;
   const nullableClub = (value) => typeof value === 'string' && /^(not[ _-]?reported|unknown|n\\/?a)$/i.test(value.trim()) ? null : value;
   if (parsed && Array.isArray(parsed.reports)) parsed.reports = parsed.reports.map((report) => report && typeof report === 'object' && !Array.isArray(report) ? canonicalizeReport({ ...report, current_club_name: nullableClub(report.current_club_name), former_club_name: nullableClub(report.former_club_name), destination_club_name: nullableClub(report.destination_club_name) }) : report);
   const valid = parsed && Object.keys(parsed).length === 2 && 'transfer_related' in parsed && 'reports' in parsed && typeof parsed.transfer_related === 'boolean' && Array.isArray(parsed.reports) && (parsed.transfer_related || parsed.reports.length === 0) && parsed.reports.every((report) => report && typeof report === 'object' && !Array.isArray(report) && Object.keys(report).length === required.length && required.every((field) => field in report) && typeof report.player_name === 'string' && report.player_name.trim().length > 0 && ['player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name'].every((field) => nullableString(report[field])) && nullableMonthOrDate(report.move_effective_on) && classes.includes(report.classification) && moveTypes.includes(report.move_type) && ['fee_amount', 'add_ons_amount', 'release_clause_amount', 'sell_on_percentage'].every((field) => nullableNumber(report[field])) && (report.sell_on_percentage === null || report.sell_on_percentage <= 100) && ['fee_currency', 'add_ons_currency', 'release_clause_currency'].every((field) => nullableCurrency(report[field])) && (report.contract_length_months === null || (Number.isInteger(report.contract_length_months) && report.contract_length_months > 0)) && nullableMonthOrDate(report.contract_expires_on) && nullableDate(report.loan_ends_on) && ['has_option_to_buy', 'has_obligation_to_buy'].every((field) => nullableBoolean(report[field])) && medicalStates.includes(report.medical_status) && agreementStates.includes(report.agreement_status) && typeof report.is_huge_rumor === 'boolean' && typeof report.is_digest_worthy === 'boolean' && stages.includes(report.stage_signal) && stances.includes(report.claim_stance) && strengths.includes(report.wording_strength) && clubAgreementStates.includes(report.club_agreement_state) && personalTermsStates.includes(report.personal_terms_state) && completionClaims.includes(report.completion_claim) && attributionKinds.includes(report.attribution_kind) && (report.named_originator === null || (typeof report.named_originator === 'string' && report.named_originator.trim().length > 0)) && Number.isFinite(report.extraction_confidence) && report.extraction_confidence >= 0 && report.extraction_confidence <= 1);
-  if (!valid${retryK2 ? " || (k2Response && response?.choices?.[0]?.finish_reason === 'length')" : ''}) {
+  if (!valid${forMonitor ? ' || (parsed.transfer_related && parsed.reports.length === 0)' : ''}${retryK2 ? " || (k2Response && response?.choices?.[0]?.finish_reason === 'length')" : ''}) {
 ${forMonitor ? `    const error = item.json.error ?? response?.error;
     const status = Number(error?.statusCode ?? error?.httpCode ?? item.json.statusCode);
     const code = String(error?.code ?? '');
@@ -1538,7 +1551,7 @@ ${forMonitor ? `    const error = item.json.error ?? response?.error;
       ...(k2Response ? { retry_request: { ...request, body: { ...request.body, model: 'local/qwen4-35b-a3b' } } } : {}),
     ` : ''} } }];` : `    return [{ json: { valid: false, params: [request.raw_post_id, 'llm-schema-' + request.external_post_id, 'Malformed or schema-invalid LLM response', JSON.stringify({ response }), 'x:' + request.external_post_id, 1000, request.workflow_run_id] } }];`}
   }
-  if (!parsed.transfer_related) return [{ json: { valid: true, ignored: true, raw_post_id: request.raw_post_id, params: [request.raw_post_id] } }];
+  if (!parsed.transfer_related${forMonitor ? '' : ' || parsed.reports.length === 0'}) return [{ json: { valid: true, ignored: true, raw_post_id: request.raw_post_id, params: [request.raw_post_id] } }];
 ${forMonitor ? sourceProvenance.toString() + '\n' : ''}  const post = request.body?.messages?.find((message) => message.role === 'user')?.content ?? '';
   const clubKey = (value) => value.normalize('NFKD').replace(/\\p{M}/gu, '').toLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, ' ').trim();
   const evidenceText = post.replace(/https?:\\/\\/\\S+/gi, ' ');
@@ -2172,10 +2185,10 @@ const enrichmentGroups = (enrichment, now) => {
       : competition + ' ' + season + ' - ' + scope)
     : null;
   return [
-    { priority: 1, displayOrder: 1, line: profileLine },
-    { priority: 2, displayOrder: 2, line: statisticsContextLine },
-    { priority: 3, displayOrder: 3, line: profileDetails.length ? 'Details: ' + profileDetails.join(' · ') : null },
-    { priority: 4, displayOrder: 4, line: lowerPriorityStatistics.length ? 'Other: ' + lowerPriorityStatistics.join(' · ') : null },
+    profileLine,
+    statisticsContextLine,
+    profileDetails.length ? 'Details: ' + profileDetails.join(' · ') : null,
+    lowerPriorityStatistics.length ? 'Other: ' + lowerPriorityStatistics.join(' · ') : null,
   ];
 };
 const hasNamedClub = (value) => typeof value === 'string' && value.trim().length > 0 && !/^(not[ _-]?reported|unknown|n\\/?a)$/i.test(value.trim());
@@ -2274,12 +2287,7 @@ for (const report of candidateReports) {
 }
 const selected = [...distinctCandidateReports.slice(0, 15), ...distinctCandidateReports.slice(15).filter((report) => digestPriority(report) < 2).slice(0, 3)];
 const now = new Date();
-const title = 'Football transfer digest';
-const footerText = (count) => String(count) + ' new material report' + (count === 1 ? '' : 's');
-const fields = [];
-for (const report of selected) {
-  if (fields.length >= 25) break;
-  const name = truncate(String(fields.length + 1) + '. ' + report.player_name, 256);
+function storySections(report) {
   const sourceLine = report.post_url ? '[' + report.preferred_source.display_name + '](' + report.post_url + ')' : report.preferred_source.display_name;
   const feeComparison = feeContextLine(report);
   const renewal = report.classification === 'contract_renewal';
@@ -2311,35 +2319,13 @@ for (const report of selected) {
   ].filter(Boolean);
   const assessment = probabilityLines(report);
   const assessmentLines = offerWithoutTalks ? [] : [renewal ? '**Renewal assessment**' : '**Transfer assessment**', ...assessment];
-  const source = sourceLine;
-  const transferOnlyLines = [
-    ...transferLines,
-    ...assessmentLines,
-    source,
-  ].filter(Boolean);
-  const enrichmentHeading = '**Player profile & statistics**';
-  const accepted = [];
-  for (const group of enrichmentGroups(report.enrichment, now.valueOf())) {
-    if (!group.line) continue;
-    const nextAccepted = [...accepted, group];
-    const enrichmentLines = nextAccepted.sort((left, right) => left.displayOrder - right.displayOrder).map(({ line }) => line);
-    const candidate = [...transferLines, enrichmentHeading, ...enrichmentLines, ...assessmentLines, source].join('\\n');
-    if (candidate.length > 1024) continue;
-    accepted.push(group);
-  }
-  const enrichmentLines = accepted.sort((left, right) => left.displayOrder - right.displayOrder).map(({ line }) => line);
-  const value = accepted.length
-    ? [...transferLines, enrichmentHeading, ...enrichmentLines, ...assessmentLines, source].join('\\n')
-    : transferOnlyLines.join('\\n');
-  const currentCharacters = title.length + footerText(fields.length).length + fields.reduce((total, field) => total + field.name.length + field.value.length, 0);
-  const candidateCharacters = currentCharacters - footerText(fields.length).length + footerText(fields.length + 1).length + name.length + value.length;
-  if (value.length > 1024 || candidateCharacters > 6000) continue;
-  fields.push({ name, value, inline: false, revision_id: report.revision_id });
+  return { transferLines, assessmentLines, sourceLine };
 }
+${buildDigestEmbed.toString()}
+const { embed, revisionIds } = buildDigestEmbed(selected, 'Football transfer digest', now.valueOf());
 const start = new Date(now); start.setMinutes(0, 0, 0); start.setHours(Math.floor(start.getHours() / 6) * 6);
 const end = new Date(start.valueOf() + 6 * 60 * 60 * 1000);
-const payload = { allowed_mentions: { parse: [] }, embeds: [{ title, color: 1940464, fields: fields.map(({ name, value, inline }) => ({ name, value, inline })), footer: { text: footerText(fields.length) } }] };
-let discordPayload = payload;
+let discordPayload = { allowed_mentions: { parse: [] }, embeds: [embed] };
 if (pending) {
   try {
     discordPayload = typeof pending.pending_request_payload === 'string'
@@ -2358,8 +2344,8 @@ try {
       ? $('Register sample workflow run').first().json.workflow_run_id
       : $('Register stale workflow run').first().json.workflow_run_id);
 } catch {}
-if (!fields.length) return [{ json: { workflow_outcome: 'no_delivery', workflow_run_id: String(workflowRunId) } }];
-return [{ json: { params: [JSON.stringify({ workflow_run_id: String(workflowRunId), idempotency_key: pending?.pending_idempotency_key ?? 'transfer-digest|' + start.toISOString(), window_started_at: pending?.pending_window_started_at ?? start.toISOString(), window_ended_at: pending?.pending_window_ended_at ?? end.toISOString(), revision_ids: fields.map((field) => field.revision_id), discord_payload: discordPayload })] } }];`;
+if (!revisionIds.length) return [{ json: { workflow_outcome: 'no_delivery', workflow_run_id: String(workflowRunId) } }];
+return [{ json: { params: [JSON.stringify({ workflow_run_id: String(workflowRunId), idempotency_key: pending?.pending_idempotency_key ?? 'transfer-digest|' + start.toISOString(), window_started_at: pending?.pending_window_started_at ?? start.toISOString(), window_ended_at: pending?.pending_window_ended_at ?? end.toISOString(), revision_ids: revisionIds, discord_payload: discordPayload })] } }];`;
 }
 function mainWorkflow({ registry, prompt, schema }) {
   const registryJson = JSON.stringify(registry);
@@ -2616,12 +2602,14 @@ return [{ json: { digest_delivery_id: $json.digest_delivery_id, body: payload } 
     codeNode('Prepare delivery finalization', [6480, -260], `
 const request = $('Build Discord delivery request').first().json;
 const response = $json.body ?? $json;
-const status = Number($json.statusCode ?? $json.status ?? 0);
+const payload = typeof response === 'object' && !Array.isArray(response) ? response : { body: response };
+const code = Number($json.statusCode ?? $json.status);
+const status = Number.isInteger(code) && code >= 100 && code <= 599 ? code : 0;
 const workflowRunId = $('Register workflow run').isExecuted
   ? $('Register workflow run').first().json.workflow_run_id
   : ($('Register sample workflow run').isExecuted ? $('Register sample workflow run').first().json.workflow_run_id : $('Register stale workflow run').first().json.workflow_run_id);
-return [{ json: { params: [request.digest_delivery_id, status, String(response?.id ?? ''), JSON.stringify(response ?? {}), workflowRunId] } }];`),
-    postgresNode('Finalize delivery and run', [6700, -260], `${finalizeDeliverySql()}\nUPDATE workflow_runs SET status = 'succeeded', finished_at = CURRENT_TIMESTAMP WHERE id = $5::bigint;`),
+return [{ json: { params: [request.digest_delivery_id, status, String(response?.id ?? ''), JSON.stringify(payload), workflowRunId] } }];`),
+    postgresNode('Finalize delivery and run', [6700, -260], finalizeDeliverySql()),
     postgresNode('Complete workflow run without delivery', [5820, 20], completeRunWithoutDeliverySql(), '={{ [$json.workflow_run_id] }}'),
   ];
   const connections = {
@@ -2781,9 +2769,7 @@ return outputs;`;
 
 function probabilityBackfillWorkflow({ prompt, schema }) {
   const schemaJson = JSON.stringify(schema);
-  const validateCode = extractionParseCode()
-    .replace("$('Build extraction request').all()", "$('Build backfill extraction request').all()")
-    .replace("if (!parsed.transfer_related) return", "if (!parsed.transfer_related || parsed.reports.length === 0) return");
+  const validateCode = extractionParseCode({ requestsNode: 'Build backfill extraction request' });
   const nodes = [
     node('Manual shadow backfill', 'n8n-nodes-base.manualTrigger', [-900, 0], {}, { typeVersion: 1 }),
     codeNode('Prepare shadow backfill', [-680, 0], `

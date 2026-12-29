@@ -277,6 +277,9 @@ test('strict extraction validation accepts the exact evidence contract and rejec
   assert.equal(validateExtractionResponse(accepted).valid, true);
   assert.equal(validateExtractionResponse({ ...accepted, source_url: 'https://bad.example' }).valid, false);
   assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ fee_currency: 'eur' })] }).valid, false);
+  for (const [sell_on_percentage, valid] of [[0, true], [100, true], [101, false]]) {
+    assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ sell_on_percentage })] }).valid, valid);
+  }
   for (const field of ['percentage', 'transfer_probability', 'probability_contribution', 'reliability_score', 'independent_source_count', 'explanation']) {
     assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ [field]: 1 })] }).valid, false, field);
   }
@@ -1966,7 +1969,7 @@ test('digest enrichment budget tries the compact profile when the statistics gro
   assert.ok(discordCharacterCount(accepted.payload.embeds[0]) <= 6000);
 });
 
-test('digest admits only fully budgeted enriched stories under the 6,000-character limit', () => {
+test('digest keeps all selected stories and links before spending the remaining budget on enrichment', async () => {
   const reports = Array.from({ length: 18 }, (_, index) => ({
     ...validReport({
       player_name: `Enriched Budget ${index}`,
@@ -1979,12 +1982,27 @@ test('digest admits only fully budgeted enriched stories under the 6,000-charact
     sources: [{ post_url: `https://x.com/source/status/${999000000000000300n + BigInt(index)}` }],
     enrichment: richEnrichment(),
   }));
+  const plain = buildDiscordDigest(reports.map(({ enrichment, ...report }) => report)).embeds[0];
   const embed = buildDiscordDigest(reports).embeds[0];
-  assert.ok(embed.fields.length > 1);
-  assert.ok(embed.fields.every((field) => field.value.includes('**Player profile & statistics**')));
-  assert.ok(embed.fields.every((field) => field.value.endsWith(')')));
+  assert.equal(plain.fields.length, 18);
+  assert.deepEqual(embed.fields.map(({ name }) => name), plain.fields.map(({ name }) => name));
+  assert.ok(embed.fields.some((field) => field.value.includes('**Player profile & statistics**')));
+  assert.ok(embed.fields.some((field, index) => field.value === plain.fields[index].value));
+  assert.ok(embed.fields.every((field, index) => field.value.endsWith(`[David Ornstein](${reports[index].sources[0].post_url})`)));
   assert.ok(embed.fields.every((field) => field.value.length <= 1024));
   assert.ok(discordCharacterCount(embed) <= 6000);
+
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const digest = new Function('$input', workflow.nodes.find((node) => node.name === 'Build bounded Discord digest').parameters.jsCode);
+  const rows = reports.map(({ revision_id, preferred_source, sources, enrichment, ...snapshot }) => ({
+    json: { row_type: 'candidate', payload: {
+      revision_id, snapshot, enrichment, post_url: sources[0].post_url, source_name: preferred_source.display_name,
+      source_username: preferred_source.username, priority_rank: preferred_source.priority_rank, reliability_score: preferred_source.reliability_score,
+    } },
+  }));
+  const result = JSON.parse(digest({ all: () => rows })[0].json.params[0]);
+  assert.deepEqual(result.discord_payload.embeds[0], embed);
+  assert.deepEqual(result.revision_ids, reports.map(({ revision_id }) => revision_id));
 });
 
 test('generated digest renders the same rich enrichment labels within Discord limits', async () => {
@@ -2892,6 +2910,19 @@ test('generated monitor retries invalid K2 responses once and keeps the original
   const transfer = JSON.stringify({ transfer_related: true, reports: [evidenceReport()] });
   const requests = ['11', '12', '13', '14', '15'].map(request);
   const inputNodes = { 'Build extraction request': requests };
+  const emptyTransfer = JSON.stringify({ transfer_related: true, reports: [] });
+  const invalid = await run('Validate extraction response', [response(k2, emptyTransfer)], {
+    'Build extraction request': requests.slice(0, 1),
+  });
+  assert.equal(invalid.length, 1);
+  assert.deepEqual(invalid[0].json.params.slice(7), ['ValidationError', true]);
+  const retry = await run('Prepare local Qwen retries', invalid);
+  assert.equal(retry[0].json.raw_post_id, '11');
+  const emptyRetry = await run('Validate local Qwen retry', [response('qwen4-35b-a3b', emptyTransfer)], {
+    'Prepare local Qwen retries': retry,
+  });
+  assert.equal(emptyRetry.length, 1);
+  assert.deepEqual(emptyRetry[0].json.params.slice(7), ['ValidationError', true]);
   const initial = await run('Validate extraction response', [
     response(k2, ignored, 'length', 0),
     response(k2, '{"transfer_related":true,"reports":[{}]}', 'stop', 1),
@@ -3017,20 +3048,39 @@ test('generated twscrape adapter fails when every requested source errors', asyn
   );
 });
 
-test('generated twscrape adapter keeps a legitimate empty collection as a no-op', async () => {
+test('generated twscrape adapter distinguishes a legitimate empty collection from a failed request', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const adapter = workflow.nodes.find((node) => node.name === 'Normalize twscrape posts');
   const request = { sources: [{ source_id: 'source-1', external_account_id: '922928582866980864', username: 'charlotteharpur' }] };
   const response = { posts: [], errors: [] };
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const runAdapter = new AsyncFunction('$input', '$', adapter.parameters.jsCode);
-  const output = await runAdapter({ first: () => ({ json: { body: response } }) }, (name) => {
+  const collect = (json) => runAdapter({ first: () => ({ json }) }, (name) => {
     if (name === 'Create run context') return { isExecuted: true, first: () => ({ json: { collection_cutoff_at: '2026-07-26T00:00:00.000Z', collection_started_at: '2026-07-26T06:00:00.000Z' } }) };
     if (name === 'Create sample run context') return { isExecuted: false };
     assert.equal(name, 'Build twscrape collect request');
     return { first: () => ({ json: request }) };
   });
-  assert.deepEqual(output, [{ json: { workflow_outcome: 'no_posts' } }]);
+  assert.deepEqual(await collect({ statusCode: 200, body: response }), [{ json: { workflow_outcome: 'no_posts' } }]);
+  for (const failure of [
+    { statusCode: 503, body: response }, { error: 'timeout' }, { statusCode: 200, body: {} },
+    { body: { posts: [], errors: null } }, { body: { posts: null, errors: [] } },
+  ]) await assert.rejects(collect(failure), /twscrape collection failed/);
+});
+
+test('generated Discord finalization handles receipts, text errors and interrupted requests', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const params = (name) => workflow.nodes.find((node) => node.name === name).parameters;
+  const prepare = new Function('$json', '$', params('Prepare delivery finalization').jsCode);
+  for (const [response, status, id, payload] of [
+    [{ statusCode: 200, body: { id: '987' } }, 200, '987', { id: '987' }],
+    [{ statusCode: 503, body: 'Unavailable' }, 503, '', { body: 'Unavailable' }],
+    [{ error: 'timeout' }, 0, '', { error: 'timeout' }],
+  ]) {
+    const [item] = prepare(response, () => ({ isExecuted: true, first: () => ({ json: { digest_delivery_id: '2', workflow_run_id: '3' } }) }));
+    assert.deepEqual(item.json.params, ['2', status, id, JSON.stringify(payload), '3']);
+  }
+  assert.match(params('Finalize delivery and run').query, /WHEN delivery.status = 'sent' THEN 'succeeded' ELSE 'failed'/);
 });
 
 test('generated error workflow preserves the n8n execution ID for failure linkage', async () => {

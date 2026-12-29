@@ -133,7 +133,8 @@ export async function evaluate([mode, target, model], env = {}) {
     const validation = validateExtractionResponse(normalized);
     const schemaValid = validation.valid && workflowValid;
     const errors = [...validation.errors];
-    if (validation.valid && !schemaValid) errors.push('workflow rejected the response');
+    if (validation.valid && parsed.transfer_related && !parsed.reports.length) errors.push('transfer_related without a report');
+    else if (validation.valid && !schemaValid) errors.push('workflow rejected the response');
     if (record.finish !== 'stop') errors.push('incomplete response');
     if (record.thinking) errors.push('reasoning leaked');
     if (record.status && record.status !== 200) errors.push('HTTP ' + record.status);
@@ -141,7 +142,6 @@ export async function evaluate([mode, target, model], env = {}) {
     const fieldChecks = [];
     if (schemaValid) {
       if (parsed.transfer_related !== expected.transfer_related) errors.push('transfer_related mismatch');
-      if (parsed.transfer_related && !parsed.reports.length) errors.push('transfer_related without a report');
       if (parsed.reports.length !== (expected.reports?.length ?? expected.report_count)) errors.push('report count mismatch');
       for (const name of expected.player_names ?? []) {
         if (!parsed.reports.some((report) => report.player_name === name)) errors.push('missing player ' + name);

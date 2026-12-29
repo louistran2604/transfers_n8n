@@ -55,6 +55,36 @@ SELECT :delivery_id, v.id, c.id + 1 FROM transfer_report_revisions v
 JOIN transfer_reports r ON r.id = v.transfer_report_id
 JOIN digest_cases c ON r.dedupe_key = 'digest-window-' || c.id WHERE c.id IN (1, 2);
 SELECT json_agg(row_to_json(result)) FROM (${query}) result;
+CREATE FUNCTION pg_temp.finalize_delivery(bigint, integer, text, jsonb, bigint)
+RETURNS TABLE (delivery_id text, delivery_status text, message_id text) LANGUAGE sql AS $finalize$
+${node('Finalize delivery and run').parameters.query}
+$finalize$;
+DO $test$
+DECLARE
+  example record;
+  delivery_id bigint;
+  run_id bigint;
+BEGIN
+  FOR example IN SELECT * FROM (VALUES
+    (200, 'sent', 'succeeded'), (503, 'failed', 'failed'), (0, 'unknown', 'failed')
+  ) AS cases(code, delivery_status, run_status) LOOP
+    INSERT INTO workflow_runs (workflow_name, external_execution_id, logical_run_key, status)
+    VALUES ('mock-discord', example.code::text, example.code::text, 'running') RETURNING id INTO run_id;
+    INSERT INTO digest_deliveries (idempotency_key, channel_key, window_started_at, window_ended_at, status)
+    VALUES ('mock-' || example.code, 'mock-' || example.code, now() - interval '1 hour', now(), 'sending')
+    RETURNING id INTO delivery_id;
+    PERFORM pg_temp.finalize_delivery(delivery_id, example.code, 'receipt', '{}', run_id);
+    IF NOT EXISTS (
+      SELECT 1 FROM digest_deliveries d, workflow_runs r
+      WHERE d.id = delivery_id AND r.id = run_id AND r.finished_at IS NOT NULL
+        AND d.status = example.delivery_status AND r.status = example.run_status
+        AND (d.sent_at IS NOT NULL) = (example.code = 200)
+        AND (d.discord_message_id IS NOT NULL) = (example.code = 200)
+    ) THEN
+      RAISE EXCEPTION 'Discord finalization failed for status %', example.code;
+    END IF;
+  END LOOP;
+END $test$;
 ROLLBACK;
 `);
 } else if (process.argv[2] === 'workflow') {
