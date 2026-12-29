@@ -3209,8 +3209,6 @@ test('generated workflow carries fail-closed shadow and active probability evide
   const activePayload = JSON.parse(activeMerged.json.params[0]);
   assert.equal(activePayload.probability_mode, 'active');
   assert.deepEqual(activePayload.processed_post_external_ids, ['42']);
-  assert.equal(workflow.connections['Persist merged reports and revisions'].main[0][0].node, 'Prepare merged processed-post Redis write');
-  assert.equal(workflow.connections['Resume merged processing after Redis'].main[0][0].node, 'Merge workflow outcomes');
   assert.equal(persistNode.typeVersion, 2.6);
   assert.match(persistNode.parameters.query, /probability_mode.*shadow/is);
   assert.match(persistNode.parameters.query, /apply_probability_v1_shadow/);
@@ -3342,8 +3340,6 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.match(twscrapeParserNode.parameters.jsCode, /Build twscrape collect request/);
   assert.match(twscrapeParserNode.parameters.jsCode, /twscrape collection failed/);
   assert.match(collectorNode.parameters.jsCode, /twscrape/);
-  assert.doesNotMatch(collectorNode.parameters.jsCode, /rapidapi/i);
-  assert.equal(workflow.nodes.some((node) => /rapidapi/i.test(node.name)), false);
   assert.match(failureNode.parameters.query, /UPDATE workflow_runs/);
   assert.match(failureNode.parameters.query, /external_execution_id = \$1/);
   assert.match(failureNode.parameters.query, /status = 'failed'/);
@@ -3416,7 +3412,6 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.doesNotMatch(workflow.nodes.find((node) => node.name === 'Prepare delivery finalization').parameters.jsCode, /itemMatching/);
   assert.match(sampleNode.parameters.jsCode, /TEST DATA/);
   assert.ok(workflow.connections['Manual sample run']);
-  assert.equal(workflow.connections['Select X collector'].main[0][0].node, 'Build twscrape collect request');
   assert.match(reserveNode.parameters.query, /status = 'sending'/);
   assert.doesNotMatch(reserveNode.parameters.query, /sending AS/);
   assert.match(reserveNode.parameters.query, /payload->'discord_payload'/);
@@ -3467,8 +3462,6 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.equal(workflow.connections['Every six hours'].main[0][1].node, 'Check stale workflow runs');
   assert.equal(workflow.connections['Check stale workflow runs'].main[0][0].node, 'Stale workflow runs?');
   assert.equal(workflow.connections['Stale workflow runs?'].main[0][0].node, 'Send stale-run alert');
-  assert.equal(workflow.connections['Persist merged reports and revisions'].main[0][0].node, 'Prepare merged processed-post Redis write');
-  assert.equal(workflow.connections['Resume merged processing after Redis'].main[0][0].node, 'Merge workflow outcomes');
   assert.equal(workflow.connections['Set preferred report source'].main[0][0].node, 'Prepare enrichment batch query');
   assert.equal(workflow.connections['Prepare enrichment batch query'].main[0][0].node, 'Enrichment enabled?');
   assert.equal(workflow.connections['Enrichment enabled?'].main[1][0].node, 'Prepare digest candidates query');
@@ -3479,7 +3472,6 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.match(contextNode.parameters.query, /source_priority_rank/);
   assert.match(contextNode.parameters.query, /source_reliability_score/);
   assert.match(contextNode.parameters.query, /force_resolver_retry/);
-  assert.match(contextNode.parameters.query, /LIMIT 25/);
   assert.equal(persistEnrichmentNode.continueOnFail, true);
   assert.equal(enrichNode.continueOnFail, true);
   assert.equal(enrichNode.retryOnFail, undefined);

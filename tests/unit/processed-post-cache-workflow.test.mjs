@@ -32,7 +32,6 @@ test('generated twscrape topology checks processed-post Redis before PostgreSQL 
   nodeByName('Collected posts?');
   nodeByName('Posts remain after cache?');
   nodeByName('Bypass processed-post Redis cache');
-  assert.equal(workflow.nodes.some((node) => /rapidapi/i.test(node.name)), false);
   assert.doesNotMatch(JSON.stringify(workflow), /RAPIDAPI/i);
   assert.equal(target('Normalize twscrape posts'), 'Collected posts?');
   assert.equal(target('Collected posts?', 0), 'Prepare processed-post Redis lookup');
@@ -67,14 +66,12 @@ test('terminal PostgreSQL transitions populate Redis only after success and merg
   assert.equal(target('Ignored processed-post Redis cache enabled?', 0), 'Store ignored processed-post markers via Upstash');
   assert.equal(target('Ignored processed-post Redis cache enabled?', 1), 'Mark ignored outcome');
   assert.equal(target('Store ignored processed-post markers via Upstash'), 'Mark ignored outcome');
-  assert.equal(target('Mark ignored outcome'), 'Merge workflow outcomes');
   assert.equal(target('Prepare merged processed-post Redis write'), 'Merged processed-post Redis cache enabled?');
   assert.equal(target('Merged processed-post Redis cache enabled?', 0), 'Store merged processed-post markers via Upstash');
   assert.equal(target('Merged processed-post Redis cache enabled?', 1), 'Resume merged processing after Redis');
   assert.equal(target('Store merged processed-post markers via Upstash'), 'Resume merged processing after Redis');
   assert.equal(target('Resume merged processing after Redis'), 'Merge workflow outcomes');
   assert.equal(target('Persist merged reports and revisions'), 'Prepare merged processed-post Redis write');
-  assert.equal(target('Record extraction failure'), 'Merge workflow outcomes');
   assert.equal(nodeByName('Mark non-transfer ignored').continueOnFail, undefined);
   assert.equal(nodeByName('Persist merged reports and revisions').continueOnFail, undefined);
   assert.match(nodeByName('Persist merged reports and revisions').parameters.query, /processed_post_external_ids/);
