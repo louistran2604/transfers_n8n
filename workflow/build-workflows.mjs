@@ -111,16 +111,23 @@ WITH source AS (
     source_account_id, platform, external_post_id, post_url, content, posted_at, raw_payload
   ) VALUES ((SELECT id FROM source), 'x', $2, $3, $4, $5::timestamptz, $6::jsonb)
   ON CONFLICT (platform, external_post_id) DO UPDATE
-  SET collected_at = CURRENT_TIMESTAMP, raw_payload = EXCLUDED.raw_payload
-  RETURNING id
+  SET collected_at = CURRENT_TIMESTAMP,
+      raw_payload = jsonb_strip_nulls(jsonb_build_object('official_announcement', raw_posts.raw_payload->'official_announcement'))
+        || EXCLUDED.raw_payload
+  RETURNING id, raw_payload #>> '{official_announcement,text}' AS official_announcement_text
 )
 SELECT raw.id::text AS raw_post_id, $1::text AS external_account_id, $2::text AS external_post_id,
   $3::text AS post_url, $4::text AS content, $5::text AS posted_at,
   $7::text AS username, $8::text AS display_name, $9::smallint AS priority_rank,
   $10::numeric AS reliability_score, $11::boolean AS is_official,
-  source.seed_reliability, source.publisher_group_key, source.source_kind, source.is_aggregator
+  source.seed_reliability, source.publisher_group_key, source.source_kind, source.is_aggregator,
+  raw.official_announcement_text
 FROM raw CROSS JOIN source;`.trim();
 }
+
+const extractionUserContent = `item.json.official_announcement_text
+  ? item.json.content + '\\n\\nLinked official club announcement:\\n' + item.json.official_announcement_text
+  : item.json.content`;
 
 function extractionFailureSql() {
   return `
@@ -2491,7 +2498,7 @@ return $input.all().map((item) => ({ json: {
   evaluated_at: runContext.collection_started_at,
   probability_mode: probabilityMode,
   source: { external_account_id: item.json.external_account_id, username: item.json.username, display_name: item.json.display_name, priority_rank: Number(item.json.priority_rank), reliability_score: Number(item.json.reliability_score), seed_reliability: Number(item.json.seed_reliability), publisher_group_key: item.json.publisher_group_key, source_kind: item.json.source_kind, is_aggregator: item.json.is_aggregator, is_official: item.json.is_official },
-  body: { model: 'transfers-n8n', temperature: 0, max_tokens: 2048, stream: false, messages: [{ role: 'system', content: prompt + '\\n\\nReturn only raw JSON with no markdown fences that conforms exactly to this JSON Schema:\\n' + JSON.stringify(schema) }, { role: 'user', content: item.json.content }], response_format: { type: 'json_object' } }
+  body: { model: 'transfers-n8n', temperature: 0, max_tokens: 2048, stream: false, messages: [{ role: 'system', content: prompt + '\\n\\nReturn only raw JSON with no markdown fences that conforms exactly to this JSON Schema:\\n' + JSON.stringify(schema) }, { role: 'user', content: ${extractionUserContent} }], response_format: { type: 'json_object' } }
 } }));`),
     node('Batch extraction requests', 'n8n-nodes-base.splitInBatches', [1110, -180], extractionBatchParameters, { typeVersion: 3 }),
     httpNode('Extract via LLM', [1200, -40], extractionHttpParameters, { continueOnFail: true, retryOnFail: true, maxTries: 3, waitBetweenTries: 1000 }),
@@ -2791,9 +2798,10 @@ if (selected !== 'shadow') return [];
 const evaluationTime = new Date().toISOString();
 return [{ json: { params: ['shadow', evaluationTime, String($execution.id), 'llm-evidence-v1'], evaluation_time: evaluationTime } }];`),
     postgresNode('Claim replay batch', [-460, 0], `
-SELECT * FROM claim_probability_backfill(
+SELECT claim.*, post.raw_payload #>> '{official_announcement,text}' AS official_announcement_text
+FROM claim_probability_backfill(
   $1::text, $2::timestamptz, $3::text, $4::text, 100, interval '15 minutes'
-);`),
+) AS claim JOIN raw_posts AS post ON post.id = claim.raw_post_id;`),
     codeNode('Build backfill extraction request', [-240, 0], `
 const prompt = ${JSON.stringify(prompt)};
 const schema = ${schemaJson};
@@ -2809,7 +2817,7 @@ return $input.all().map((item) => ({ json: {
     is_aggregator: item.json.is_aggregator, is_official: item.json.is_official,
   },
   body: { model: 'transfers-n8n', temperature: 0, max_tokens: 2048, stream: false, messages: [
-    { role: 'system', content: prompt + '\\n\\nReturn only raw JSON with no markdown fences that conforms exactly to this JSON Schema:\\n' + JSON.stringify(schema) }, { role: 'user', content: item.json.content },
+    { role: 'system', content: prompt + '\\n\\nReturn only raw JSON with no markdown fences that conforms exactly to this JSON Schema:\\n' + JSON.stringify(schema) }, { role: 'user', content: ${extractionUserContent} },
   ], response_format: { type: 'json_object' } },
 } }));`),
     httpNode('Re-extract via LLM', [-20, 0], {

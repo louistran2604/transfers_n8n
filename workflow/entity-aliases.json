@@ -22,7 +22,9 @@
     { "canonical": "AFC Bournemouth", "aliases": ["Bournemouth", "AFCB"] },
     { "canonical": "Como", "aliases": ["Como 1907"] },
     { "canonical": "Manchester City", "aliases": ["Man City"] },
-    { "canonical": "Fiorentina", "aliases": ["ACF Fiorentina", "AC Fiorentina"] }
+    { "canonical": "Fiorentina", "aliases": ["ACF Fiorentina", "AC Fiorentina"] },
+    { "canonical": "Real Madrid", "aliases": ["Real Madrid CF", "Real Madrid C. F."] },
+    { "canonical": "Racing Santander", "aliases": ["Racing de Santander", "Real Racing Club", "Real Racing Club de Santander", "Racing Club de Santander"] }
   ],
   "players": [
     { "canonical": "Randal Kolo Muani", "aliases": ["Kolo Muani", "Randal Kolo-Muani"] },

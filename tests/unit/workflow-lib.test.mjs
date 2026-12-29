@@ -1475,6 +1475,45 @@ test('digest preserves exact legacy confidence and rejects malformed active prob
   );
 });
 
+test('generated extraction uses the official loan announcement and renders one canonical story', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const node = (name) => workflow.nodes.find((item) => item.name === name);
+  const run = (name, rows, lookup = () => ({})) => new Function('$input', '$', '$env', node(name).parameters.jsCode)({ all: () => rows }, lookup, {});
+  const raw = {
+    ...source('realmadrid'), raw_post_id: '1', external_post_id: '2137849134761541702',
+    post_url: 'https://x.com/realmadrid/status/2137849134761541702', posted_at: '2026-12-29T09:52:07Z',
+    content: 'Comunicado Oficial: Thiago https://t.co/PhPdFFRPVu',
+  };
+  const announcement = 'Real Madrid confirmed Thiago Pitarch’s loan to Real Racing Club de Santander through June 30, 2027.';
+  const context = () => ({ isExecuted: true, first: () => ({ json: { collection_started_at: raw.posted_at, workflow_run_id: '1' } }) });
+  const [request, plain] = run('Build extraction request', [
+    { json: { ...raw, official_announcement_text: announcement } }, { json: raw },
+  ], context);
+  assert.equal(request.json.body.messages[1].content, raw.content + '\n\nLinked official club announcement:\n' + announcement);
+  assert.equal(plain.json.body.messages[1].content, raw.content);
+  assert.match(node('Persist raw posts').parameters.query, /#>> '\{official_announcement,text\}' AS official_announcement_text/);
+
+  const loan = evidenceReport({
+    player_name: 'Thiago Pitarch', current_club_name: 'Real Madrid', destination_club_name: 'Real Racing Club de Santander',
+    classification: 'loan', move_type: 'loan', loan_ends_on: '2027-06-30', agreement_status: 'reached',
+    stage_signal: 'official_wording', club_agreement_state: 'agreed', completion_claim: 'official_announcement',
+  });
+  const json = { choices: [{ message: { content: JSON.stringify({ transfer_related: true, reports: [loan] }) } }] };
+  const [parsed] = run('Validate extraction response', [{ json }], () => ({ all: () => [request] }));
+  assert.equal(parsed.json.report.destination_club_name, 'Racing Santander');
+  const [merged] = run('Merge extracted reports', [parsed]);
+  const { snapshot } = JSON.parse(merged.json.params[0]);
+  const candidate = { revision_id: '1', snapshot, post_url: raw.post_url, source_username: raw.username, source_name: 'Real Madrid' };
+  const [rendered] = run('Build bounded Discord digest', [
+    { json: { row_type: 'candidate', payload: candidate } },
+    { json: { row_type: 'candidate', payload: { ...candidate, revision_id: '2', snapshot: { ...snapshot, destination_club_name: 'Racing de Santander' } } } },
+  ], context);
+  const fields = JSON.parse(rendered.json.params[0]).discord_payload.embeds[0].fields;
+  assert.equal(fields.length, 1);
+  assert.match(fields[0].value, /Real Madrid → Racing Santander[\s\S]+Loan ends: 2027-06-30/);
+  assert.match(fields[0].value, /2137849134761541702/);
+});
+
 test('generated digest preserves legacy confidence and rejects malformed active probability', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const digestNode = workflow.nodes.find((node) => node.name === 'Build bounded Discord digest');

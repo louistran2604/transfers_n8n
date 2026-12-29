@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from time import time
 from typing import Any
 
-from aiohttp import web
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from twscrape import API
 from twscrape.accounts_pool import AccountsPool, NoAccountError
 
@@ -22,6 +22,13 @@ ACCOUNT_WAIT_SECONDS = 16 * 60
 PER_SOURCE_TIMEOUT_SECONDS = ACCOUNT_WAIT_SECONDS + 30
 RUN_TIMEOUT_SECONDS = 45 * 60
 DECIMAL_ID = re.compile(r"^\d+$")
+REAL_MADRID_ACCOUNT_ID = "14872237"
+REAL_MADRID_ANNOUNCEMENT = re.compile(
+    r"https://www\.realmadrid\.com/(?:es-ES/noticias/club/comunicados|en-US/news/club/announcements)"
+    r"/comunicado-oficial-[a-z0-9-]+/?"
+)
+ARTICLE_MAX_BYTES = 1024 * 1024
+ARTICLE_MAX_CHARS = 3000
 
 
 def required_environment(name: str) -> str:
@@ -92,6 +99,36 @@ def normalize_tweet(source: dict[str, str], tweet: Any) -> dict[str, Any] | None
         "is_quote": bool(quoted_content),
         "raw_payload": tweet_payload(tweet),
     }
+
+
+async def fetch_announcement(session: ClientSession, url: str) -> dict[str, str] | None:
+    try:
+        async with session.get(url, allow_redirects=False, headers={"Accept-Encoding": "gzip, deflate"}) as response:
+            if response.status != 200 or response.content_type != "text/html":
+                return None
+            html = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                html.extend(chunk)
+                if len(html) > ARTICLE_MAX_BYTES:
+                    return None
+    except (ClientError, TimeoutError):
+        return None
+
+    for script in re.finditer(
+        r"""<script\b[^>]*\btype=["']application/ld\+json["'][^>]*>(.*?)</script\s*>""",
+        html.decode("utf-8", errors="replace"),
+        re.IGNORECASE | re.DOTALL,
+    ):
+        try:
+            article = json.loads(script[1])
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(article, dict) or article.get("@type") != "NewsArticle":
+            continue
+        body = article.get("articleBody")
+        if isinstance(body, str) and (text := " ".join(body.split())):
+            return {"url": url, "text": text[:ARTICLE_MAX_CHARS]}
+    return None
 
 
 def validate_collect_request(value: Any) -> tuple[list[dict[str, str]], int]:
@@ -194,6 +231,29 @@ class Collector:
             posts.extend(source_posts)
             if error:
                 errors.append(error)
+
+        announcements: list[tuple[dict[str, Any], str]] = []
+        for post in posts:
+            if len(announcements) == 4:
+                break
+            if post["x_user_id"] != REAL_MADRID_ACCOUNT_ID or post["is_quote"]:
+                continue
+            links = post["raw_payload"].get("links")
+            if not isinstance(links, list):
+                continue
+            for link in links:
+                if not isinstance(link, dict) or not isinstance(link.get("url"), str):
+                    continue
+                url = link["url"].split("?", 1)[0]
+                if REAL_MADRID_ANNOUNCEMENT.fullmatch(url):
+                    announcements.append((post, url))
+                    break
+        if announcements:
+            async with ClientSession(timeout=ClientTimeout(total=5)) as session:
+                articles = await asyncio.gather(*(fetch_announcement(session, url) for _, url in announcements))
+            for (post, _), article in zip(announcements, articles):
+                if article:
+                    post["raw_payload"]["official_announcement"] = article
         return {"posts": posts, "errors": errors}
 
 

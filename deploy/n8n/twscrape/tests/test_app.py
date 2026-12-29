@@ -2,6 +2,7 @@ import asyncio
 import json
 import sys
 import unittest
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import chain, repeat
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import app
 from twscrape.accounts_pool import AccountsPool
+from twscrape.models import TextLink
 from twscrape.xclid import get_scripts_list
 
 
@@ -20,16 +22,20 @@ def source(source_id="source-1", x_user_id="330262748"):
 
 
 class FakeTweet:
-    def __init__(self, post_id, content, *, quote=None, retweet=None):
+    def __init__(self, post_id, content, *, quote=None, retweet=None, links=None):
         self.id_str = post_id
         self.rawContent = content
         self.date = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
         self.url = f"https://x.com/transfer_source/status/{post_id}"
         self.quotedTweet = quote
         self.retweetedTweet = retweet
+        self.links = links or []
 
     def json(self):
-        return json.dumps({"id": int(self.id_str), "id_str": self.id_str, "rawContent": self.rawContent})
+        return json.dumps({
+            "id": int(self.id_str), "id_str": self.id_str, "rawContent": self.rawContent,
+            "links": [vars(link) for link in self.links],
+        })
 
 
 class FakeAPI:
@@ -108,6 +114,57 @@ class TwscrapeServiceTests(unittest.IsolatedAsyncioTestCase):
             "retryable": True,
         }])
         self.assertEqual(api.limits, [(111, 20), (222, 20), (333, 20)])
+
+    async def test_real_madrid_announcement_preserves_original_post_and_ignores_other_links(self):
+        url = "https://www.realmadrid.com/es-ES/noticias/club/comunicados/comunicado-oficial-thiago-29-12-2026"
+        content = "Comunicado Oficial: Thiago https://t.co/PhPdFFRPVu"
+        link = TextLink.parse({"expanded_url": url + "?utm_source=X", "url": "https://t.co/PhPdFFRPVu"})
+        lookalike = TextLink.parse({"expanded_url": url.replace(".com/", ".com.example.net/"), "url": "https://t.co/example"})
+
+        class AnnouncementAPI:
+            async def user_tweets(self, user_id, limit):
+                yield FakeTweet(str(user_id) + "1", content, links=[lookalike, link])
+                yield FakeTweet(str(user_id) + "2", content, links=[lookalike])
+
+        article = {"url": url, "text": "Real Madrid confirmed Thiago Pitarch's loan to Racing Santander through June 30, 2027."}
+        with patch.object(app, "fetch_announcement", new_callable=AsyncMock, return_value=article) as fetch:
+            result = await app.Collector(AnnouncementAPI()).collect([source(), source("club", "14872237")], 20)
+        self.assertEqual(result["errors"], [])
+        fetch.assert_awaited_once()
+        self.assertEqual(fetch.await_args.args[1], url)
+        self.assertEqual([post["content"] for post in result["posts"]], [content] * 4)
+        attached = [post for post in result["posts"] if post["raw_payload"].get("official_announcement")]
+        self.assertEqual(len(attached), 1)
+        self.assertEqual(attached[0]["external_post_id"], "148722371")
+        self.assertEqual(attached[0]["raw_payload"]["official_announcement"], article)
+
+    async def test_announcement_reads_article_body_and_fails_open(self):
+        article_text = "Thiago Pitarch joins Racing Santander on loan through June 30, 2027."
+        response_body = (
+            '<script type="application/ld+json">' +
+            json.dumps({"@type": "NewsArticle", "description": "Loan through June...", "articleBody": article_text}) +
+            "</script>"
+        ).encode()
+
+        async def chunks(_size):
+            yield response_body
+
+        @asynccontextmanager
+        async def response(_url, *, allow_redirects, headers):
+            self.assertFalse(allow_redirects)
+            self.assertEqual(headers["Accept-Encoding"], "gzip, deflate")
+            yield SimpleNamespace(status=status, content_type="text/html", content=SimpleNamespace(iter_chunked=chunks))
+
+        url = "https://www.realmadrid.com/es-ES/noticias/club/comunicados/comunicado-oficial-thiago-29-12-2026"
+        session = SimpleNamespace(get=response)
+        status = 200
+        self.assertEqual(await app.fetch_announcement(session, url), {"url": url, "text": article_text})
+        with patch.object(app, "ARTICLE_MAX_BYTES", 32):
+            self.assertIsNone(await app.fetch_announcement(session, url))
+        status = 302
+        self.assertIsNone(await app.fetch_announcement(session, url))
+        status, response_body = 200, b'<script type="application/ld+json">invalid</script>'
+        self.assertIsNone(await app.fetch_announcement(session, url))
 
     async def test_collection_waits_for_a_timeline_quota_reset(self):
         now = datetime(2026, 12, 16, 11, 0, tzinfo=timezone.utc)
