@@ -132,7 +132,8 @@ concurrent_versions=$(docker exec "$main_container" psql \
   --tuples-only \
   --no-align \
   --command "SELECT count(*) FROM app_schema_migrations;")
-test "$concurrent_versions" = "12"
+set -- "$root_dir"/database/migrations/*.sql
+test "$concurrent_versions" = "$#"
 
 for test_file in \
   /database/tests/001_dedup_restart_safety.sql \

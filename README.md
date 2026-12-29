@@ -118,7 +118,7 @@ docker compose -f deploy/n8n/compose.yaml --profile twscrape up -d --wait --buil
 
 Open n8n at `http://localhost:5678`.
 
-### 5. Import both workflows
+### 5. Import the monitor and error workflows
 
 Import the error workflow first:
 
@@ -128,6 +128,8 @@ docker compose -f deploy/n8n/compose.yaml exec -T n8n \
 docker compose -f deploy/n8n/compose.yaml exec -T n8n \
   n8n import:workflow --input=/workflows/football-transfer-monitor.json
 ```
+
+The optional `football-transfer-probability-backfill.json` workflow runs manually and only in shadow mode.
 
 ### 6. Add the PostgreSQL credential
 
@@ -158,6 +160,7 @@ Run **Manual sample run** first. It writes persistent sample rows and can send a
 | `UPSTASH_REDIS_REST_URL` | HTTPS REST URL | Upstash Redis REST endpoint; used only in active mode. |
 | `UPSTASH_REDIS_REST_TOKEN` | Secret token | Upstash REST bearer token; never commit it. |
 | `UPSTASH_REDIS_POST_TTL_SECONDS` | Positive integer | Cache TTL; defaults to 86,400 seconds (24 hours). |
+| `PROBABILITY_MODE` | `off`, `shadow`, `active` | Disable probability scoring, store scores, or also display eligible scores in the digest. Defaults to `off`. |
 | `PLAYER_ENRICHMENT_MODE` | `off`, `shadow`, `active` | Disable enrichment, persist it without rendering, or render it. Defaults safely to `off`. |
 | `DISCORD_TRANSFERS_WEBHOOK_URL` | Secret URL | Transfer digest destination. |
 | `DISCORD_ERRORS_WEBHOOK_URL` | Secret URL | Workflow failure destination. |
@@ -192,7 +195,7 @@ Edit project behavior through these source files:
 
 ## Changing the workflow
 
-`workflow/build-workflows.mjs` is the source of truth for both workflow JSON files. Do not hand-edit generated JSON.
+`workflow/build-workflows.mjs` is the source of truth for all three workflow JSON files. Do not hand-edit generated JSON.
 
 ```bash
 node workflow/build-workflows.mjs
@@ -202,7 +205,7 @@ node workflow/build-workflows.mjs --check
 After a source, rule, prompt, schema, or generator change:
 
 ```bash
-# Regenerate and validate both generated workflows.
+# Regenerate and validate all three generated workflows.
 node workflow/build-workflows.mjs
 node workflow/build-workflows.mjs --check
 node --test tests/unit/*.test.mjs

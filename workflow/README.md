@@ -1,6 +1,6 @@
 # Workflow generation and import
 
-`build-workflows.mjs` is dependency-free and is the only source for the generated workflow JSON files. It parses `docs/journalist_list.md` directly, validates every account ID as a decimal string, and rejects a registry that does not contain exactly 78 accounts. It never reads collector sample requests for IDs.
+`build-workflows.mjs` is dependency-free and is the only source for the generated workflow JSON files. It parses `docs/journalist_list.md` directly, validates every account ID as a decimal string, and rejects a registry that does not contain exactly 79 accounts. It never reads collector sample requests for IDs.
 
 ```bash
 node workflow/build-workflows.mjs
@@ -11,8 +11,9 @@ Generated files:
 
 - `football-transfer-monitor.json`: scheduled/manual collection, LLM extraction, PostgreSQL merge, optional Sofascore enrichment, digest reservation, and Discord delivery.
 - `football-transfer-monitor-errors.json`: n8n error trigger, PostgreSQL failure record, and error webhook.
+- `football-transfer-probability-backfill.json` is a manual workflow for replaying stored posts in shadow mode.
 
-Both workflows target n8n `2.31.6`, use `Asia/Ho_Chi_Minh`, and contain no secret values. They reference the intentionally missing PostgreSQL credential named `Transfers PostgreSQL`; map it after import in n8n.
+All three workflows target n8n `2.31.6`, use `Asia/Ho_Chi_Minh`, and contain no secret values. They reference the intentionally missing PostgreSQL credential named `Transfers PostgreSQL`; map it after import in n8n.
 
 ## Extraction contract
 
@@ -24,7 +25,7 @@ four-digit year strings in `move_effective_on`, `contract_expires_on`, and
 month or day precision for move and contract dates and requires day precision
 for loan end dates.
 
-`PROBABILITY_MODE=shadow` stores the validated `llm-evidence-v1` evidence and deterministic PostgreSQL `probability-v1` raw revision for each destination. Missing, invalid, or `active` values are treated as `off`; shadow probabilities do not change Discord output. Destination/stay normalization is not part of this stage, so `normalized_probability` temporarily equals `raw_probability`.
+`PROBABILITY_MODE=shadow` stores the validated `llm-evidence-v1` evidence and deterministic PostgreSQL `probability-v1` raw revision for each destination. Shadow mode leaves Discord output unchanged. In `active` mode, the digest can show eligible normalized probabilities. Missing or invalid values default to `off`.
 
 ## X collector selection
 
@@ -83,7 +84,7 @@ Keep the mode `off` during build, migration, import, and local verification. Pro
 
 ## Retry and delivery rules
 
-The `twscrape` HTTP request has a finite 310-second timeout. Extraction permits at
+The `twscrape` HTTP request has a timeout of 45 minutes and 10 seconds. Extraction permits at
 most three attempts. The shared logic calculates bounded exponential delay and
 respects `Retry-After` or rate-reset headers. Discord is retryable only for an
 explicit `429` or `5xx`; a request interrupted after the network write is

@@ -10,7 +10,10 @@ for miner in pearl-mining quantus-mining; do
     mkdir -p "$tmp/$miner"
     cp "$mining_dir/$miner/vram_monitor.sh" "$tmp/$miner/"
 done
-patch --batch -p1 --directory "$tmp" < "$deploy_dir/mining-monitor.patch"
+# Skip the patch when the installed monitors already include it.
+if ! patch --dry-run --reverse --force --silent -p1 --directory "$tmp" < "$deploy_dir/mining-monitor.patch" >/dev/null; then
+    patch --forward --batch -p1 --directory "$tmp" < "$deploy_dir/mining-monitor.patch"
+fi
 
 for miner in pearl-mining quantus-mining; do (
     export TZ=UTC STATE_DIR="$tmp/pearl-state" RUNTIME_DIR="$tmp/quantus-runtime"

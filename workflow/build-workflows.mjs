@@ -6,13 +6,20 @@ import {
   AGREEMENT_STATES,
   ATTRIBUTION_KINDS,
   CLAIM_STANCES,
+  CLASSIFICATIONS,
   CLUB_AGREEMENT_STATES,
   COMPLETION_CLAIMS,
+  EVIDENCE_FIELDS,
+  EXTRACTION_REPORT_FIELD_NAMES,
   loadEntityAliases,
   loadSourceRegistry,
+  MEDICAL_STATES,
+  MOVE_TYPES,
   sourceProvenance,
   normalizeExtractionDates,
   PERSONAL_TERMS_STATES,
+  PROCESSED_POST_CACHE_DEFAULT_TTL_SECONDS,
+  PROCESSED_POST_CACHE_MAX_TTL_SECONDS,
   STAGE_SIGNALS,
   WORDING_STRENGTHS,
 } from './lib.mjs';
@@ -1319,13 +1326,10 @@ const normalized = posts.flatMap((post) => {
 return normalized.length ? normalized : [{ json: { workflow_outcome: 'no_posts' } }];`;
 }
 
-function processedPostCacheLookupCode() {
-  return `
-const input = $input.all();
-const mode = String($env.UPSTASH_REDIS_MODE ?? 'off').trim().toLowerCase();
+const processedPostCacheConfig = `const mode = String($env.UPSTASH_REDIS_MODE ?? 'off').trim().toLowerCase();
 const restUrl = String($env.UPSTASH_REDIS_REST_URL ?? '').trim().replace(/\\/+$/, '');
 const token = String($env.UPSTASH_REDIS_REST_TOKEN ?? '').trim();
-const ttlText = String($env.UPSTASH_REDIS_POST_TTL_SECONDS ?? '86400').trim();
+const ttlText = String($env.UPSTASH_REDIS_POST_TTL_SECONDS ?? '${PROCESSED_POST_CACHE_DEFAULT_TTL_SECONDS}').trim();
 const ttl = /^\\d+$/.test(ttlText) ? Number(ttlText) : NaN;
 // Test-only local mock boundary; real Upstash REST URLs must use HTTPS.
 const allowLocalHttpTestEndpoint = String($env.NODE_ENV ?? '').trim().toLowerCase() === 'test';
@@ -1337,7 +1341,12 @@ try {
     && !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
 } catch {}
 const active = mode === 'active' && validUrl && token
-  && Number.isSafeInteger(ttl) && ttl >= 1 && ttl <= 31536000;
+  && Number.isSafeInteger(ttl) && ttl >= 1 && ttl <= ${PROCESSED_POST_CACHE_MAX_TTL_SECONDS};`;
+
+function processedPostCacheLookupCode() {
+  return `
+const input = $input.all();
+${processedPostCacheConfig}
 const bypass = (post) => ({ json: { redis_lookup: false, posts: [post] } });
 if (!active) return input.map((item) => bypass(item.json));
 const groups = new Map();
@@ -1425,22 +1434,7 @@ function processedPostCacheSetPrepareCode(state) {
   }
   if (!Array.isArray(values)) values = [];`;
   return `
-const mode = String($env.UPSTASH_REDIS_MODE ?? 'off').trim().toLowerCase();
-const restUrl = String($env.UPSTASH_REDIS_REST_URL ?? '').trim().replace(/\\/+$/, '');
-const token = String($env.UPSTASH_REDIS_REST_TOKEN ?? '').trim();
-const ttlText = String($env.UPSTASH_REDIS_POST_TTL_SECONDS ?? '86400').trim();
-const ttl = /^\\d+$/.test(ttlText) ? Number(ttlText) : NaN;
-// Test-only local mock boundary; real Upstash REST URLs must use HTTPS.
-const allowLocalHttpTestEndpoint = String($env.NODE_ENV ?? '').trim().toLowerCase() === 'test';
-let validUrl = false;
-try {
-  const parsed = new URL(restUrl);
-  validUrl = (parsed.protocol === 'https:' || (allowLocalHttpTestEndpoint && parsed.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(parsed.hostname)))
-    && Boolean(parsed.hostname)
-    && !parsed.username && !parsed.password && !parsed.search && !parsed.hash;
-} catch {}
-const active = mode === 'active' && validUrl && token
-  && Number.isSafeInteger(ttl) && ttl >= 1 && ttl <= 31536000;
+${processedPostCacheConfig}
 const ids = [];
 const seen = new Set();
 const add = (value) => {
@@ -1487,8 +1481,8 @@ function extractionParseCode({ forMonitor = false, retryK2 = false, requestsNode
 ${entityAliasHelpers()}
 ${normalizeExtractionDates.toString()}
 const requests = $('${requestsNode}').all();
-const required = ${JSON.stringify(['player_name', 'player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name', 'move_effective_on', 'classification', 'move_type', 'fee_amount', 'fee_currency', 'add_ons_amount', 'add_ons_currency', 'release_clause_amount', 'release_clause_currency', 'contract_length_months', 'contract_expires_on', 'loan_ends_on', 'has_option_to_buy', 'has_obligation_to_buy', 'sell_on_percentage', 'medical_status', 'agreement_status', 'is_huge_rumor', 'is_digest_worthy', 'stage_signal', 'claim_stance', 'wording_strength', 'club_agreement_state', 'personal_terms_state', 'completion_claim', 'attribution_kind', 'named_originator', 'extraction_confidence'])};
-const classes = ${JSON.stringify(['official_confirmed', 'advanced_negotiations', 'rumor', 'rejected_failed', 'contract_renewal', 'loan'])};
+const required = ${JSON.stringify(EXTRACTION_REPORT_FIELD_NAMES)};
+const classes = ${JSON.stringify(CLASSIFICATIONS)};
 const stages = ${JSON.stringify(STAGE_SIGNALS)};
 const stances = ${JSON.stringify(CLAIM_STANCES)};
 const strengths = ${JSON.stringify(WORDING_STRENGTHS)};
@@ -1496,8 +1490,8 @@ const clubAgreementStates = ${JSON.stringify(CLUB_AGREEMENT_STATES)};
 const personalTermsStates = ${JSON.stringify(PERSONAL_TERMS_STATES)};
 const completionClaims = ${JSON.stringify(COMPLETION_CLAIMS)};
 const attributionKinds = ${JSON.stringify(ATTRIBUTION_KINDS)};
-const moveTypes = ${JSON.stringify(['permanent', 'loan', 'unknown'])};
-const medicalStates = ${JSON.stringify(['not_reported', 'scheduled', 'passed', 'failed', 'pending', 'unknown'])};
+const moveTypes = ${JSON.stringify(MOVE_TYPES)};
+const medicalStates = ${JSON.stringify(MEDICAL_STATES)};
 const agreementStates = ${JSON.stringify(AGREEMENT_STATES)};
 const nullableString = (value) => value === null || typeof value === 'string';
 const nullableNumber = (value) => value === null || (Number.isFinite(value) && value >= 0);
@@ -1579,7 +1573,7 @@ ${forMonitor ? sourceProvenance.toString() + '\n' : ''}  const post = request.bo
     }
     return null;
   };
-  const evidenceFields = ${JSON.stringify(['stage_signal', 'claim_stance', 'wording_strength', 'club_agreement_state', 'personal_terms_state', 'completion_claim', 'attribution_kind', 'named_originator', 'extraction_confidence'])};
+  const evidenceFields = ${JSON.stringify(EVIDENCE_FIELDS)};
   return parsed.reports.map((extracted, reportIndex) => {
     for (const field of ['current_club_name', 'former_club_name', 'destination_club_name']) {
       if (!clubMentioned(extracted[field])) extracted[field] = null;
@@ -1651,7 +1645,7 @@ for (const report of extractedReports) {
   groups.set(groupKey, [...(groups.get(groupKey) ?? []), report]);
 }
 const outputs = [];
-const evidenceFields = new Set(${JSON.stringify(['stage_signal', 'claim_stance', 'wording_strength', 'club_agreement_state', 'personal_terms_state', 'completion_claim', 'attribution_kind', 'named_originator', 'extraction_confidence'])});
+const evidenceFields = new Set(${JSON.stringify(EVIDENCE_FIELDS)});
 for (const reports of groups.values()) {
   reports.sort(compareSource);
   const best = reports[0];
@@ -1672,7 +1666,7 @@ for (const reports of groups.values()) {
   merged.dedupe_key = key(merged);
   merged.first_reported_at = reports.map((report) => report.posted_at).sort()[0];
   merged.last_reported_at = reports.map((report) => report.posted_at).sort().at(-1);
-  const snapshot = Object.fromEntries(${JSON.stringify(['player_name', 'player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name', 'move_effective_on', 'classification', 'move_type', 'fee_amount', 'fee_currency', 'add_ons_amount', 'add_ons_currency', 'release_clause_amount', 'release_clause_currency', 'contract_length_months', 'contract_expires_on', 'loan_ends_on', 'has_option_to_buy', 'has_obligation_to_buy', 'sell_on_percentage', 'medical_status', 'agreement_status', 'is_huge_rumor', 'is_digest_worthy', 'stage_signal', 'claim_stance', 'wording_strength', 'club_agreement_state', 'personal_terms_state', 'completion_claim', 'attribution_kind', 'named_originator', 'extraction_confidence'])}.map((field) => [field, merged[field] ?? null]));
+  const snapshot = Object.fromEntries(${JSON.stringify(EXTRACTION_REPORT_FIELD_NAMES)}.map((field) => [field, merged[field] ?? null]));
   snapshot.confidence = merged.extraction_confidence;
   snapshot.dedupe_key = merged.dedupe_key;
   const payload = {

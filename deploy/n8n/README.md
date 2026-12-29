@@ -83,7 +83,7 @@ and TTL behavior is unchanged.
 
 `PLAYER_ENRICHMENT_MODE` defaults to `off`. Keep it `off` until the documented provider-policy, fixture, test, and shadow gates pass. The other supported values are `shadow` (persist but do not render) and `active` (persist and render); changing the mode requires recreating n8n. The enrichment service itself needs no secrets.
 
-`PROBABILITY_MODE` also defaults to `off`; `shadow` is the only other supported value. Recreate both `n8n` and `n8n-runner` after changing it.
+`PROBABILITY_MODE` defaults to `off`. Use `shadow` to store probabilities or `active` to also show eligible probabilities in the digest. Recreate both `n8n` and `n8n-runner` after changing it.
 
 | Mode | Enrichment service call | Enrichment writes | Digest output |
 | --- | --- | --- | --- |

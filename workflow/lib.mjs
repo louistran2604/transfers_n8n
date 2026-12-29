@@ -58,7 +58,7 @@ const REPORT_FIELDS = Object.freeze([
   'confidence',
 ]);
 
-const EVIDENCE_FIELDS = Object.freeze([
+export const EVIDENCE_FIELDS = Object.freeze([
   'stage_signal',
   'claim_stance',
   'wording_strength',

@@ -4,6 +4,8 @@
 *.gguf
 models/
 node_modules/
+__pycache__/
+*.pyc
 graphify-out/cache/
 postgres-data/
 test-results/

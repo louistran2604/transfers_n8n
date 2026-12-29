@@ -42,7 +42,7 @@ tests/e2e/run.sh
 ```
 
 It starts disposable PostgreSQL, mock `twscrape`/Upstash/LLM/Discord/Sofascore
-endpoints, and the pinned n8n image; runs SQL tests 001–004; imports both
+endpoints, and the pinned n8n image; runs SQL tests 001–004; imports all three
 workflows; then verifies Redis-off pass-through, active cache hit/miss,
 terminal-only writes, Redis outage/malformed-response fail-open, extraction/merge
 no-write paths, manual-sample bypass, off/shadow/active enrichment,
