@@ -11,8 +11,7 @@ END AS migration_ready \gset
 
 \if :migration_ready
 \else
-  \echo 'Migration 001_initial_schema has not been applied'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Migration 001_initial_schema has not been applied'; END $$;
 \endif
 
 INSERT INTO source_accounts (
@@ -308,8 +307,7 @@ END AS restart_safe \gset
 
 \if :restart_safe
 \else
-  \echo 'Deduplication or restart-safety assertion failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Deduplication or restart-safety assertion failed'; END $$;
 \endif
 
 ROLLBACK;

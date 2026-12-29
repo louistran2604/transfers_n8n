@@ -7,8 +7,7 @@ SELECT CASE WHEN EXISTS (
 ) THEN 'true' ELSE 'false' END AS migration_ready \gset
 \if :migration_ready
 \else
-  \echo 'Migration 001_initial_schema has not been applied'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Migration 001_initial_schema has not been applied'; END $$;
 \endif
 
 -- Repeating this conflict-safe source upsert models concurrent collectors that
@@ -166,8 +165,7 @@ END AS workflow_safety \gset
 
 \if :workflow_safety
 \else
-  \echo 'Workflow idempotency, revision, retry, or interrupted-delivery assertion failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Workflow idempotency, revision, retry, or interrupted-delivery assertion failed'; END $$;
 \endif
 
 ROLLBACK;

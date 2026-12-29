@@ -10,6 +10,7 @@ if (!node?.parameters?.query) throw new Error('Generated persistence query not f
 const contextNode = workflow.nodes.find((candidate) => candidate.name === 'Load player enrichment contexts');
 if (!contextNode?.parameters?.query) throw new Error('Generated context query not found');
 
+const currentResolver = 'identity-v9';
 const hash = (character) => character.repeat(64);
 const identity = (id, name) => ({
   provider: 'sofascore', provider_player_id: id,
@@ -165,24 +166,23 @@ INSERT INTO player_enrichment_attempts (
   ('fixture-old-version', 'fixture-old-version', 'old-version', 900077, 900605,
    'unresolved', true, CURRENT_TIMESTAMP + interval '24 hours', '{}', '{"resolver_version":"identity-v5"}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
   ('fixture-current-version', 'fixture-current-version', 'current-version', 900077, 900606,
-   'unresolved', true, CURRENT_TIMESTAMP + interval '24 hours', '{}', '{"resolver_version":"identity-v7"}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
+   'unresolved', true, CURRENT_TIMESTAMP + interval '24 hours', '{}', '{"resolver_version":"${currentResolver}"}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
   ('fixture-due-transient', 'fixture-due-transient', 'due-transient', 900077, 900614,
    'provider_failure', true, CURRENT_TIMESTAMP - interval '1 minute', '{}', '{"resolver_version":"identity-v5"}', CURRENT_TIMESTAMP - interval '5 minutes', CURRENT_TIMESTAMP - interval '5 minutes'),
   ('fixture-future-transient', 'fixture-future-transient', 'future-transient', 900077, 900615,
-   'deferred', true, CURRENT_TIMESTAMP + interval '5 minutes', '{}', '{"resolver_version":"identity-v7"}', CURRENT_TIMESTAMP - interval '5 minutes', CURRENT_TIMESTAMP - interval '5 minutes'),
+   'deferred', true, CURRENT_TIMESTAMP + interval '5 minutes', '{}', '{"resolver_version":"${currentResolver}"}', CURRENT_TIMESTAMP - interval '5 minutes', CURRENT_TIMESTAMP - interval '5 minutes'),
   ('fixture-partial-missing-selector', 'fixture-partial-selector', 'partial-missing-selector', 900077, 900616,
-   'partial', false, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"identity-v9","warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
+   'partial', false, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"${currentResolver}","warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
   ('fixture-partial-stale-selector', 'fixture-partial-selector', 'partial-stale-selector', 900077, 900617,
-   'partial', false, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"identity-v9","statistics_selection":{"selector_version":"statistics-v1"},"warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
+   'partial', false, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"${currentResolver}","statistics_selection":{"selector_version":"statistics-v1"},"warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour'),
   ('fixture-partial-current-selector', 'fixture-partial-selector', 'partial-current-selector', 900077, 900618,
-   'partial', true, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"identity-v9","statistics_selection":{"selector_version":"statistics-v2"},"warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour');
+   'partial', true, CURRENT_TIMESTAMP + interval '1 hour', '{}', '{"resolver_version":"${currentResolver}","statistics_selection":{"selector_version":"statistics-v2"},"warning_codes":["statistics_unavailable"]}', CURRENT_TIMESTAMP - interval '1 hour', CURRENT_TIMESTAMP - interval '1 hour');
 
-CREATE FUNCTION pg_temp.step3_assert_true(condition boolean)
-RETURNS boolean LANGUAGE plpgsql AS $assert$
+CREATE FUNCTION pg_temp.assert_true(label text, condition boolean)
+RETURNS void LANGUAGE plpgsql AS $assert$
 BEGIN
-  IF NOT condition THEN RAISE EXCEPTION 'Step 3 generated assertion failed'; END IF;
-  RETURN true;
-END
+  IF condition IS DISTINCT FROM true THEN RAISE EXCEPTION '%', label; END IF;
+END;
 $assert$;
 
 PREPARE generated_context(jsonb, text) AS
@@ -196,39 +196,22 @@ SELECT *
 FROM (${contextNode.parameters.query.replace(/;\s*$/, '')}) context_rows
 WHERE context_rows.transfer_report_id = $3::text;
 EXECUTE generated_context_current('["900614","900614"]'::jsonb, '900077') \\gset context_
-\\if :{?context_transfer_report_id}
-\\else
-  \\quit 1
-\\endif
-\\if :context_is_current_request
-\\else
-  \\quit 1
-\\endif
-\\if :context_force_resolver_retry
-\\else
-  \\quit 1
-\\endif
-SELECT CASE WHEN :'context_transfer_report_id' = '900614' THEN true ELSE false END AS due_transient_retry_ok \\gset
-\\if :due_transient_retry_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('due transient retry', :'context_transfer_report_id' = '900614'
+  AND :'context_is_current_request'::boolean AND :'context_force_resolver_retry'::boolean);
 UPDATE player_enrichment_attempts
 SET next_retry_at = CURRENT_TIMESTAMP + interval '5 minutes'
 WHERE transfer_report_id = 900614;
 UPDATE player_enrichment_attempts
-SET evidence = jsonb_set(evidence, '{resolver_version}', '"identity-v7"')
+SET evidence = jsonb_set(evidence, '{resolver_version}', '"${currentResolver}"')
 WHERE transfer_report_id = 900614;
 PREPARE generated_context_count(jsonb, text) AS
 SELECT count(*) AS historical_count,
-  count(*) FILTER (WHERE transfer_report_id = '900606') AS young_v6_unresolved_count,
-  count(*) FILTER (WHERE transfer_report_id = '900615') AS future_v6_transient_count,
   count(*) FILTER (WHERE transfer_report_id = '900616') AS partial_missing_selector_count,
   count(*) FILTER (WHERE transfer_report_id = '900617') AS partial_stale_selector_count,
   count(*) FILTER (WHERE transfer_report_id = '900618') AS partial_current_selector_count
 FROM (${contextNode.parameters.query.replace(/;\s*$/, '')}) context_rows;
 EXECUTE generated_context_count('[]'::jsonb, '900077') \\gset partial_selector_
-SELECT pg_temp.step3_assert_true(
+SELECT pg_temp.assert_true('retry missing and stale statistics selectors only',
   :partial_selector_partial_missing_selector_count = 1
   AND :partial_selector_partial_stale_selector_count = 1
   AND :partial_selector_partial_current_selector_count = 0
@@ -237,98 +220,39 @@ UPDATE player_enrichment_attempts
 SET evidence = jsonb_set(evidence, '{statistics_selection}', '{"selector_version":"statistics-v2"}'::jsonb)
 WHERE transfer_report_id IN (900616, 900617);
 EXECUTE generated_context_report('[]'::jsonb, '900077', 900605) \\gset old_unresolved_
-\\if :old_unresolved_force_resolver_retry
-\\else
-  \\quit 1
-\\endif
-SELECT CASE WHEN :'old_unresolved_transfer_report_id' = '900605'
-  AND :'old_unresolved_is_current_request' = 'f' THEN true ELSE false END AS young_v5_unresolved_selected_ok \\gset
-\\if :young_v5_unresolved_selected_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('old unresolved resolver retry', :'old_unresolved_transfer_report_id' = '900605'
+  AND NOT :'old_unresolved_is_current_request'::boolean AND :'old_unresolved_force_resolver_retry'::boolean);
 UPDATE player_enrichment_attempts
-SET evidence = jsonb_set(evidence, '{resolver_version}', '"identity-v7"')
+SET evidence = jsonb_set(evidence, '{resolver_version}', '"${currentResolver}"')
 WHERE transfer_report_id = 900605;
 EXECUTE generated_context_count('[]'::jsonb, '900077') \\gset current_version_
-SELECT :current_version_historical_count = 0
-  AND :current_version_young_v6_unresolved_count = 0
-  AND :current_version_future_v6_transient_count = 0
-  AND :current_version_partial_missing_selector_count = 0
-  AND :current_version_partial_stale_selector_count = 0
-  AND :current_version_partial_current_selector_count = 0 AS v6_cooldowns_ok \\gset
-\\if :v6_cooldowns_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('current resolver cooldowns', :current_version_historical_count = 0);
 UPDATE player_enrichment_attempts
 SET evidence = jsonb_set(evidence, '{resolver_version}', '"identity-v5"')
 WHERE transfer_report_id = 900614;
 EXECUTE generated_context('[]'::jsonb, '900077') \\gset future_transient_
-\\if :future_transient_force_resolver_retry
-\\else
-  \\quit 1
-\\endif
-SELECT CASE WHEN :'future_transient_transfer_report_id' = '900614'
-  AND :'future_transient_is_current_request' = 'f' THEN true ELSE false END AS future_v5_transient_selected_ok \\gset
-\\if :future_v5_transient_selected_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('old transient resolver retry', :'future_transient_transfer_report_id' = '900614'
+  AND NOT :'future_transient_is_current_request'::boolean AND :'future_transient_force_resolver_retry'::boolean);
 UPDATE player_enrichment_attempts
-SET evidence = jsonb_set(evidence, '{resolver_version}', '"identity-v7"')
+SET evidence = jsonb_set(evidence, '{resolver_version}', '"${currentResolver}"')
 WHERE transfer_report_id = 900614;
 EXECUTE generated_context_count('[]'::jsonb, '900077') \\gset future_version_
-SELECT :future_version_historical_count = 0
-  AND :future_version_young_v6_unresolved_count = 0
-  AND :future_version_future_v6_transient_count = 0 AS future_v6_backoff_ok \\gset
-\\if :future_v6_backoff_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('current resolver backoff', :future_version_historical_count = 0);
 EXECUTE generated_context('["900607"]'::jsonb, '900077') \\gset unique_
-SELECT :'unique_provider_player_id' = '9101' AS unique_alias_ok \\gset
-\\if :unique_alias_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('unique alias', :'unique_provider_player_id' = '9101');
 EXECUTE generated_context('["900608"]'::jsonb, '900077') \\gset ambiguous_
-\\if :{?ambiguous_provider_player_id}
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('ambiguous alias', NOT :{?ambiguous_provider_player_id});
 EXECUTE generated_context('["900609"]'::jsonb, '900077') \\gset inactive_
-\\if :{?inactive_provider_player_id}
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('inactive alias', NOT :{?inactive_provider_player_id});
 EXECUTE generated_context('["900610"]'::jsonb, '900077') \\gset precedence_
-SELECT :'precedence_provider_player_id' = '9104' AS report_resolution_precedence_ok \\gset
-\\if :report_resolution_precedence_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('report resolution precedence', :'precedence_provider_player_id' = '9104');
 EXECUTE generated_context('["900611"]'::jsonb, '900077') \\gset club_a_
-SELECT (:'club_a_identity_overrides'::jsonb->0->>'provider_player_id') = '9101' AS club_a_override_ok \\gset
-\\if :club_a_override_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('club a override', (:'club_a_identity_overrides'::jsonb->0->>'provider_player_id') = '9101');
 EXECUTE generated_context('["900612"]'::jsonb, '900077') \\gset club_b_
-SELECT (:'club_b_identity_overrides'::jsonb->0->>'provider_player_id') = '9102' AS club_b_override_ok \\gset
-\\if :club_b_override_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('club b override', (:'club_b_identity_overrides'::jsonb->0->>'provider_player_id') = '9102');
 EXECUTE generated_context('["900613"]'::jsonb, '900077') \\gset legacy_
-SELECT :'legacy_provider_player_id' = '9104' AS legacy_alias_ok \\gset
-\\if :legacy_alias_ok
-\\else
-  \\quit 1
-\\endif
-SELECT (:'legacy_identity_overrides'::jsonb->0->>'provider_player_id') = '9104' AS legacy_override_ok \\gset
-\\if :legacy_override_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('legacy alias', :'legacy_provider_player_id' = '9104');
+SELECT pg_temp.assert_true('legacy override', (:'legacy_identity_overrides'::jsonb->0->>'provider_player_id') = '9104');
 INSERT INTO transfer_reports (
   id, dedupe_key, reported_player_name, current_club_name, destination_club_name,
   classification, move_type, confidence, first_reported_at, last_reported_at
@@ -348,11 +272,7 @@ SELECT 'historical-cap-' || id, 'historical-cap', 'historical-cap-' || id, 90007
   '{"resolver_version":"identity-v4"}', CURRENT_TIMESTAMP - interval '2 hours', CURRENT_TIMESTAMP - interval '2 hours'
 FROM generate_series(900700, 900725) id;
 EXECUTE generated_context_count('[]'::jsonb, '900077') \\gset cap_
-SELECT :cap_historical_count = 25 AS historical_cap_ok \\gset
-\\if :historical_cap_ok
-\\else
-  \\quit 1
-\\endif
+SELECT pg_temp.assert_true('historical cap', :cap_historical_count = 25);
 DEALLOCATE generated_context_count;
 DEALLOCATE generated_context_current;
 DEALLOCATE generated_context_report;
@@ -395,6 +315,7 @@ BEGIN
 END
 $check$;
 DEALLOCATE generated_persist;
+SELECT 'generated enrichment persistence tests passed' AS result;
 `;
 
 await writeFile(output, sql);

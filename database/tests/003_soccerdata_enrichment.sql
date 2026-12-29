@@ -13,8 +13,7 @@ END AS migration_ready \gset
 
 \if :migration_ready
 \else
-  \echo 'Migration 002_soccerdata_enrichment has not been applied exactly once'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Migration 002_soccerdata_enrichment has not been applied exactly once'; END $$;
 \endif
 
 INSERT INTO players (identity_key, display_name, normalized_name)
@@ -820,8 +819,7 @@ END AS enrichment_catalog_complete \gset
 
 \if :enrichment_catalog_complete
 \else
-  \echo 'Enrichment table, index, view, or prune function catalog assertion failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Enrichment table, index, view, or prune function catalog assertion failed'; END $$;
 \endif
 
 SELECT CASE
@@ -886,8 +884,7 @@ END AS enrichment_restart_safe \gset
 
 \if :enrichment_restart_safe
 \else
-  \echo 'Enrichment uniqueness, replay, canonical-player, view, or frozen-payload assertion failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Enrichment uniqueness, replay, canonical-player, view, or frozen-payload assertion failed'; END $$;
 \endif
 
 INSERT INTO transfer_reports (
@@ -967,8 +964,7 @@ END AS enrichment_cleanup_safe \gset
 
 \if :enrichment_cleanup_safe
 \else
-  \echo 'Enrichment cleanup boundary, unresolved exception, or common-name isolation failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Enrichment cleanup boundary, unresolved exception, or common-name isolation failed'; END $$;
 \endif
 
 ROLLBACK;

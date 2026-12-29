@@ -180,8 +180,7 @@ SELECT CASE WHEN
 
 \if :data_flow_safe
 \else
-  \echo 'E2E persistence, replay, payload freeze, or no-revision invariant failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'E2E persistence, replay, payload freeze, or no-revision invariant failed'; END $$;
 \endif
 
 ROLLBACK;

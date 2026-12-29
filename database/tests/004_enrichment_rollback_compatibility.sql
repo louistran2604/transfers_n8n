@@ -14,8 +14,7 @@ END AS migrations_ready \gset
 
 \if :migrations_ready
 \else
-  \echo 'Migrations 001 and 002 are required for rollback compatibility'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Migrations 001 and 002 are required for rollback compatibility'; END $$;
 \endif
 
 -- These writes use only the pre-feature columns and queries.
@@ -134,8 +133,7 @@ END AS rollback_compatible \gset
 
 \if :rollback_compatible
 \else
-  \echo 'Pre-feature merge/revision/reservation/recovery compatibility failed'
-  \quit 3
+  DO $$ BEGIN RAISE EXCEPTION 'Pre-feature merge/revision/reservation/recovery compatibility failed'; END $$;
 \endif
 
 ROLLBACK;
