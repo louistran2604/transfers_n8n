@@ -424,7 +424,7 @@ tree -a -L 4 \
 │   ├── qwen4/                        # Basalt launcher and systemd unit
 │   └── support/                      # PostgreSQL Compose project
 ├── docs/                             # Human-maintained source documentation
-│   └── plans/                        # Historical implementation plans
+│   └── journalist_list.md            # Source registry for the workflow generator
 ├── services/                         # Additional service placeholders
 │   └── transfermarkt-scraper/        # Reserved Transfermarkt scraper service
 ├── tests/                            # Cross-component test harnesses
