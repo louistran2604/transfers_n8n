@@ -12,12 +12,14 @@ import {
   COMPLETION_CLAIMS,
   EVIDENCE_FIELDS,
   EXTRACTION_REPORT_FIELD_NAMES,
+  hasPlayerName,
   loadEntityAliases,
   loadSourceRegistry,
   MEDICAL_STATES,
   MOVE_TYPES,
   sourceProvenance,
   normalizeExtractionDates,
+  normalizePlayerName,
   PERSONAL_TERMS_STATES,
   PROCESSED_POST_CACHE_DEFAULT_TTL_SECONDS,
   PROCESSED_POST_CACHE_MAX_TTL_SECONDS,
@@ -1205,13 +1207,14 @@ RETURNING id::text AS workflow_run_id, external_execution_id, logical_run_key;`.
 function runtimeHelpers() {
   return `
 ${entityAliasHelpers()}
-const normalize = normalizeAlias;
+const normalizeText = normalizeAlias;
+${normalizePlayerName.toString()}
 const unicodeKey = (value) => String(value ?? '').normalize('NFKC').toLocaleLowerCase('und').replace(/[\\p{P}\\p{Z}]+/gu, ' ').trim().replace(/\\s+/gu, ' ');
 const namedKey = (value) => {
   const normalized = unicodeKey(value);
   return normalized && !/^(not reported|unknown|n a)$/u.test(normalized) ? normalized : null;
 };
-const key = (report) => [report.player_name, report.current_club_name || 'unknown', report.destination_club_name || 'unknown'].map((value) => normalize(value).replace(/\\s/g, '-')).join('|');
+const key = (report) => [normalizePlayerName(report.player_name), normalizeAlias(report.current_club_name || 'unknown'), normalizeAlias(report.destination_club_name || 'unknown')].map((value) => value.replace(/\\s/g, '-')).join('|');
 const precedence = { contract_renewal: 6, rejected_failed: 5, loan: 4, official_confirmed: 3, advanced_negotiations: 2, rumor: 1 };
 const compareSource = (left, right) => (left.source.priority_rank - right.source.priority_rank) || (right.source.reliability_score - left.source.reliability_score) || String(left.posted_at).localeCompare(String(right.posted_at));
 const moveEffectivePattern = /^\\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\\d|3[01]))?$/;
@@ -1495,6 +1498,7 @@ function extractionParseCode({ forMonitor = false, retryK2 = false, requestsNode
   return `
 ${entityAliasHelpers()}
 ${normalizeExtractionDates.toString()}
+${hasPlayerName.toString()}
 const requests = $('${requestsNode}').all();
 const required = ${JSON.stringify(EXTRACTION_REPORT_FIELD_NAMES)};
 const classes = ${JSON.stringify(CLASSIFICATIONS)};
@@ -1532,7 +1536,7 @@ ${retryK2 ? `  const statusCode = item.json.statusCode ?? 200;
   parsed = normalizeExtractionDates(parsed);
   const nullableClub = (value) => typeof value === 'string' && /^(not[ _-]?reported|unknown|n\\/?a)$/i.test(value.trim()) ? null : value;
   if (parsed && Array.isArray(parsed.reports)) parsed.reports = parsed.reports.map((report) => report && typeof report === 'object' && !Array.isArray(report) ? canonicalizeReport({ ...report, current_club_name: nullableClub(report.current_club_name), former_club_name: nullableClub(report.former_club_name), destination_club_name: nullableClub(report.destination_club_name) }) : report);
-  const valid = parsed && Object.keys(parsed).length === 2 && 'transfer_related' in parsed && 'reports' in parsed && typeof parsed.transfer_related === 'boolean' && Array.isArray(parsed.reports) && (parsed.transfer_related || parsed.reports.length === 0) && parsed.reports.every((report) => report && typeof report === 'object' && !Array.isArray(report) && Object.keys(report).length === required.length && required.every((field) => field in report) && typeof report.player_name === 'string' && report.player_name.trim().length > 0 && ['player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name'].every((field) => nullableString(report[field])) && nullableMonthOrDate(report.move_effective_on) && classes.includes(report.classification) && moveTypes.includes(report.move_type) && ['fee_amount', 'add_ons_amount', 'release_clause_amount', 'sell_on_percentage'].every((field) => nullableNumber(report[field])) && (report.sell_on_percentage === null || report.sell_on_percentage <= 100) && ['fee_currency', 'add_ons_currency', 'release_clause_currency'].every((field) => nullableCurrency(report[field])) && (report.contract_length_months === null || (Number.isInteger(report.contract_length_months) && report.contract_length_months > 0)) && nullableMonthOrDate(report.contract_expires_on) && nullableDate(report.loan_ends_on) && ['has_option_to_buy', 'has_obligation_to_buy'].every((field) => nullableBoolean(report[field])) && medicalStates.includes(report.medical_status) && agreementStates.includes(report.agreement_status) && typeof report.is_huge_rumor === 'boolean' && typeof report.is_digest_worthy === 'boolean' && stages.includes(report.stage_signal) && stances.includes(report.claim_stance) && strengths.includes(report.wording_strength) && clubAgreementStates.includes(report.club_agreement_state) && personalTermsStates.includes(report.personal_terms_state) && completionClaims.includes(report.completion_claim) && attributionKinds.includes(report.attribution_kind) && (report.named_originator === null || (typeof report.named_originator === 'string' && report.named_originator.trim().length > 0)) && Number.isFinite(report.extraction_confidence) && report.extraction_confidence >= 0 && report.extraction_confidence <= 1);
+  const valid = parsed && Object.keys(parsed).length === 2 && 'transfer_related' in parsed && 'reports' in parsed && typeof parsed.transfer_related === 'boolean' && Array.isArray(parsed.reports) && (parsed.transfer_related || parsed.reports.length === 0) && parsed.reports.every((report) => report && typeof report === 'object' && !Array.isArray(report) && Object.keys(report).length === required.length && required.every((field) => field in report) && hasPlayerName(report.player_name) && ['player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name'].every((field) => nullableString(report[field])) && nullableMonthOrDate(report.move_effective_on) && classes.includes(report.classification) && moveTypes.includes(report.move_type) && ['fee_amount', 'add_ons_amount', 'release_clause_amount', 'sell_on_percentage'].every((field) => nullableNumber(report[field])) && (report.sell_on_percentage === null || report.sell_on_percentage <= 100) && ['fee_currency', 'add_ons_currency', 'release_clause_currency'].every((field) => nullableCurrency(report[field])) && (report.contract_length_months === null || (Number.isInteger(report.contract_length_months) && report.contract_length_months > 0)) && nullableMonthOrDate(report.contract_expires_on) && nullableDate(report.loan_ends_on) && ['has_option_to_buy', 'has_obligation_to_buy'].every((field) => nullableBoolean(report[field])) && medicalStates.includes(report.medical_status) && agreementStates.includes(report.agreement_status) && typeof report.is_huge_rumor === 'boolean' && typeof report.is_digest_worthy === 'boolean' && stages.includes(report.stage_signal) && stances.includes(report.claim_stance) && strengths.includes(report.wording_strength) && clubAgreementStates.includes(report.club_agreement_state) && personalTermsStates.includes(report.personal_terms_state) && completionClaims.includes(report.completion_claim) && attributionKinds.includes(report.attribution_kind) && (report.named_originator === null || (typeof report.named_originator === 'string' && report.named_originator.trim().length > 0)) && Number.isFinite(report.extraction_confidence) && report.extraction_confidence >= 0 && report.extraction_confidence <= 1);
   if (!valid${forMonitor ? ' || (parsed.transfer_related && parsed.reports.length === 0)' : ''}${retryK2 ? " || (k2Response && response?.choices?.[0]?.finish_reason === 'length')" : ''}) {
 ${forMonitor ? `    const error = item.json.error ?? response?.error;
     const status = Number(error?.statusCode ?? error?.httpCode ?? item.json.statusCode);
@@ -1684,12 +1688,13 @@ for (const reports of groups.values()) {
   const snapshot = Object.fromEntries(${JSON.stringify(EXTRACTION_REPORT_FIELD_NAMES)}.map((field) => [field, merged[field] ?? null]));
   snapshot.confidence = merged.extraction_confidence;
   snapshot.dedupe_key = merged.dedupe_key;
+  const normalizedPlayerName = normalizePlayerName(merged.player_name);
   const payload = {
     ...snapshot,
     // The SQL date column requires day precision. The revision keeps month-only expiry.
     contract_expires_on: snapshot.contract_expires_on?.length === 10 ? snapshot.contract_expires_on : null,
-    player_identity_key: normalize(merged.player_name).replace(/\\s/g, '-'),
-    normalized_player_name: normalize(merged.player_name),
+    player_identity_key: normalizedPlayerName.replace(/\\s/g, '-'),
+    normalized_player_name: normalizedPlayerName,
     extraction_confidence: merged.extraction_confidence,
     first_reported_at: merged.first_reported_at,
     last_reported_at: merged.last_reported_at,
@@ -2014,6 +2019,8 @@ return [{ json: {
 function digestCode() {
   return `
 ${entityAliasHelpers()}
+const normalizeText = normalizeAlias;
+${normalizePlayerName.toString()}
 const precedence = { contract_renewal: 6, rejected_failed: 5, loan: 4, official_confirmed: 3, advanced_negotiations: 2, rumor: 1 };
 const truncate = (value, maximum) => {
   const text = String(value ?? '');
@@ -2220,7 +2227,7 @@ const withPresentationCurrentClub = (report) => {
 const isDigestEligible = (report) => report.is_digest_worthy === true && hasNamedClub(report.destination_club_name)
   && (hasNamedClub(report.current_club_name) || report.current_club_conflict || report.classification === 'rejected_failed' || (report.classification === 'official_confirmed'
     && ['reporter_done', 'official_announcement'].includes(report.completion_claim)));
-const digestHistoryKey = (report) => [report.player_name, report.destination_club_name].map(normalizeAlias).join('|');
+const digestHistoryKey = (report) => [normalizePlayerName(report.player_name), normalizeAlias(report.destination_club_name)].join('|');
 const configuredSiblingPair = (left, right) => {
   const leftName = normalizeAlias(left.player_name);
   const rightName = normalizeAlias(right.player_name);
@@ -2231,8 +2238,8 @@ const configuredSiblingPair = (left, right) => {
   });
 };
 const digestPlayerConflict = (left, right) => {
-  const leftName = normalizeAlias(left.player_name);
-  const rightName = normalizeAlias(right.player_name);
+  const leftName = normalizePlayerName(left.player_name);
+  const rightName = normalizePlayerName(right.player_name);
   if (leftName === rightName) {
     const leftPostUrl = left.post_url ?? left.sources?.[0]?.post_url;
     const rightPostUrl = right.post_url ?? right.sources?.[0]?.post_url;
@@ -2735,12 +2742,13 @@ for (const [rawPostId, group] of grouped) {
   const payloads = reports.map((report) => {
     const dedupe_key = key(report);
     const normalizedEvidence = report.normalized_evidence;
+    const normalizedPlayerName = normalizePlayerName(report.player_name);
     return {
       ...report,
       contract_expires_on: report.contract_expires_on?.length === 10 ? report.contract_expires_on : null,
       dedupe_key,
-      player_identity_key: normalize(report.player_name).replace(/\\s/g, '-'),
-      normalized_player_name: normalize(report.player_name),
+      player_identity_key: normalizedPlayerName.replace(/\\s/g, '-'),
+      normalized_player_name: normalizedPlayerName,
       extraction_confidence: report.extraction_confidence,
       first_reported_at: report.posted_at,
       last_reported_at: report.posted_at,

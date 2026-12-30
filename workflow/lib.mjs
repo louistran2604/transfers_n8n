@@ -120,6 +120,15 @@ export function normalizeIdentity(value) {
   return normalizeText(value).replace(/\s/g, '-');
 }
 
+export function normalizePlayerName(value) {
+  return normalizeText(value) || String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+}
+
+export function hasPlayerName(value) {
+  return typeof value === 'string' && /\p{L}/u.test(value);
+}
+
 const EMPTY_ENTITY_ALIASES = Object.freeze({
   clubs: Object.freeze({}),
   club_variants: Object.freeze({}),
@@ -926,7 +935,7 @@ export function validateExtractionResponse(value) {
       const keys = new Set(Object.keys(report));
       for (const field of EXTRACTION_REPORT_FIELDS) if (!keys.has(field)) errors.push(`${label}.${field} is required`);
       for (const field of keys) if (!EXTRACTION_REPORT_FIELDS.includes(field)) errors.push(`${label}.${field} is not allowed`);
-      if (typeof report.player_name !== 'string' || !report.player_name.trim()) errors.push(`${label}.player_name must be non-empty string`);
+      if (!hasPlayerName(report.player_name)) errors.push(`${label}.player_name must contain a letter`);
       for (const field of ['player_identity_hint', 'current_club_name', 'former_club_name', 'destination_club_name']) {
         if (!isNullableString(report[field])) errors.push(`${label}.${field} must be string or null`);
       }
@@ -990,9 +999,9 @@ export function chooseClassification(classifications) {
 
 export function dedupeKey(report, entityAliases = EMPTY_ENTITY_ALIASES) {
   const canonical = canonicalizeReport(report, entityAliases);
-  return [canonical.player_name, canonical.current_club_name || 'unknown', canonical.destination_club_name || 'unknown']
-    .map(normalizeIdentity)
-    .join('|');
+  return [normalizePlayerName(canonical.player_name).replace(/\s/g, '-'),
+    normalizeIdentity(canonical.current_club_name || 'unknown'),
+    normalizeIdentity(canonical.destination_club_name || 'unknown')].join('|');
 }
 
 export function sourceComparator(left, right) {
@@ -1168,7 +1177,7 @@ function withPresentationCurrentClub(report, entityAliases) {
 }
 
 function digestHistoryKey(report) {
-  return [report.player_name, report.destination_club_name].map(normalizeIdentity).join('|');
+  return [normalizePlayerName(report.player_name).replace(/\s/g, '-'), normalizeIdentity(report.destination_club_name)].join('|');
 }
 
 function configuredSiblingPair(left, right, entityAliases) {
@@ -1182,8 +1191,8 @@ function configuredSiblingPair(left, right, entityAliases) {
 }
 
 function digestPlayerConflict(left, right, entityAliases) {
-  const leftName = normalizeText(left.player_name);
-  const rightName = normalizeText(right.player_name);
+  const leftName = normalizePlayerName(left.player_name);
+  const rightName = normalizePlayerName(right.player_name);
   if (leftName === rightName) {
     const leftPostUrl = left.post_url ?? left.sources?.[0]?.post_url;
     const rightPostUrl = right.post_url ?? right.sources?.[0]?.post_url;

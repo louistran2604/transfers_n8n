@@ -2147,6 +2147,7 @@ test('generated digest applies surname deduplication and exact sibling exception
   assert.equal(await selectedCount(['Bruno Fernandes', 'Enzo Fernandes']), 2);
   assert.equal(await selectedCount(['Cristian Romero', 'Cuti Romero']), 1);
   assert.equal(await selectedCount(['Alex Unlisted', 'Jamie Unlisted']), 1);
+  assert.equal(await selectedCount(['孫 興慜', '李 剛仁']), 2);
   const mixedFamily = await runDigest({ all: () => [
     { json: { row_type: 'sent_history', payload: [] } },
     candidate('5', 'Kylian Mbappé', 'Arsenal'),
@@ -2791,6 +2792,21 @@ test('generated merge node hashes snapshots without the Web Crypto global', asyn
   assert.equal(payload.content_sha256, expected);
 });
 
+test('generated report merge preserves distinct Unicode players and existing Latin keys', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const merge = Function('$input', workflow.nodes.find(node => node.name === 'Merge extracted reports').parameters.jsCode);
+  const reports = ['孫 興慜', '李 剛仁', 'Éder Militão'].map((player_name, index) => ({
+    ...validReport(), player_name, raw_post_id: String(index + 1),
+    posted_at: '2026-07-26T00:00:00.000Z', source: source('David_Ornstein'),
+  }));
+  const payloads = merge({ all: () => reports.map(report => ({ json: { report } })) })
+    .map(item => JSON.parse(item.json.params[0]));
+  assert.deepEqual(payloads.map(payload => payload.player_identity_key), ['孫-興慜', '李-剛仁', 'eder-militao']);
+  assert.deepEqual(payloads.map(payload => payload.dedupe_key), reports.map(report => dedupeKey(report)));
+  assert.equal(new Set(payloads.map(payload => payload.dedupe_key)).size, 3);
+  assert.equal(validateExtractionResponse({ transfer_related: true, reports: [evidenceReport({ player_name: '...' })] }).valid, false);
+});
+
 test('generated digest node ignores n8n no-row placeholders', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const digestNode = workflow.nodes.find((node) => node.name === 'Build bounded Discord digest');
@@ -3356,7 +3372,7 @@ test('generated workflow stays in sync with the registry and extraction contract
   assert.match(extractNode.parameters.url, /LLM_CHAT_COMPLETIONS_URL/);
   assert.doesNotMatch(extractNode.parameters.url, /QWEN_CHAT_COMPLETIONS_URL|llama/);
   assert.match(JSON.stringify(extractNode.parameters.headerParameters), /LLM_API_KEY/);
-  assert.match(extractionParserNode.parameters.jsCode, /report\.player_name\.trim\(\)\.length > 0/);
+  assert.match(extractionParserNode.parameters.jsCode, /hasPlayerName\(report\.player_name\)/);
   assert.match(extractionParserNode.parameters.jsCode, /report\.is_huge_rumor === 'boolean'/);
   assert.match(mergeReportsNode.parameters.query, /payload->>'extraction_confidence'/);
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;

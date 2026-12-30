@@ -106,6 +106,16 @@ test('probability backfill is manual-only, shadow-only, and isolated from delive
   assert.match(context.parameters.jsCode, /return \[\]/);
 });
 
+test('backfill accepts Unicode names and rejects names without letters', () => {
+  const validate = (player_name) => runCode('Validate backfill extraction response',
+    [responseItem({ transfer_related: true, reports: [{ ...report, player_name }] })], [request]);
+  const [output] = runCode('Build shadow report payloads', validate('孫 興慜'), [request]);
+  const [payload] = JSON.parse(output.json.params[4]);
+  assert.equal(payload.player_identity_key, '孫-興慜');
+  assert.equal(payload.normalized_player_name, '孫 興慜');
+  assert.equal(validate('...')[0].json.valid, false);
+});
+
 test('probability backfill claims a fixed oldest-first batch and emits deterministic audit data', () => {
   const claim = workflow.nodes.find((node) => node.name === 'Claim replay batch');
   assert.match(claim.parameters.query, /claim_probability_backfill/);
