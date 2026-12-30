@@ -171,6 +171,12 @@ docker cp "$temporary/generated-probability-candidates.sql" \
   "$main_container:/tmp/generated-probability-candidates.sql" >/dev/null
 psql_file "$main_container" transfers /tmp/generated-probability-candidates.sql
 
+node "$root_dir/tests/migrations/generated-merged-reports.mjs" \
+  "$temporary/generated-merged-reports.sql"
+docker cp "$temporary/generated-merged-reports.sql" \
+  "$main_container:/tmp/generated-merged-reports.sql" >/dev/null
+psql_file "$main_container" transfers /tmp/generated-merged-reports.sql
+
 node "$root_dir/tests/migrations/generated-enrichment-persistence.mjs" \
   "$temporary/generated-enrichment-persistence.sql"
 docker cp "$temporary/generated-enrichment-persistence.sql" \

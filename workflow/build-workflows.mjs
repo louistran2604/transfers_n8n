@@ -232,9 +232,11 @@ report AS (
 ),
 sources AS (
   INSERT INTO transfer_report_sources (transfer_report_id, raw_post_id, source_observed_at, extracted_data, is_preferred)
-  SELECT (SELECT id FROM report), (source->>'raw_post_id')::bigint,
+  SELECT DISTINCT ON ((source->>'raw_post_id')::bigint)
+    (SELECT id FROM report), (source->>'raw_post_id')::bigint,
     (source->>'posted_at')::timestamptz, source, false
-  FROM input, jsonb_array_elements(input.payload->'sources') AS source
+  FROM input, jsonb_array_elements(input.payload->'sources') WITH ORDINALITY AS entry(source, position)
+  ORDER BY (source->>'raw_post_id')::bigint, position
   ON CONFLICT (transfer_report_id, raw_post_id) DO UPDATE
   SET source_observed_at = EXCLUDED.source_observed_at,
       extracted_data = EXCLUDED.extracted_data,
