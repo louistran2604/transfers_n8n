@@ -2868,7 +2868,7 @@ SELECT audit FROM probability_backfill_audit($1::text, $2::text);`),
   };
 }
 
-function errorWorkflow() {
+function errorWorkflow(monitorNodes) {
   const nodes = [
     node('Workflow error trigger', 'n8n-nodes-base.errorTrigger', [-440, 0], {}, { typeVersion: 1 }),
     codeNode('Prepare failure record', [-220, 0], `
@@ -2878,7 +2878,28 @@ const executionId = String(execution.id ?? '');
 const errorClass = String(error.name ?? 'WorkflowError');
 const errorMessage = String(error.message ?? 'Unknown workflow error');
 const fingerprint = (executionId || 'unknown') + '|' + errorMessage;
-return [{ json: { params: [executionId, 'workflow_error', fingerprint, errorClass, errorMessage, JSON.stringify($json)] } }];`),
+const failedNode = execution.lastNodeExecuted ?? error.node?.name;
+const knownNodes = ${JSON.stringify(monitorNodes.map(({ name }) => name))};
+const context = [
+  /^\\d{1,20}$/.test(executionId) ? 'Execution #' + executionId : null,
+  knownNodes.includes(failedNode) ? failedNode : null,
+].filter(Boolean);
+// Forward fixed summaries only. Provider and database errors can include secrets or raw posts.
+const causes = [
+  [/ON CONFLICT DO UPDATE command cannot affect row a second time/i, 'Duplicate rows in a database write.'],
+  [/players_(?:identity_key|normalized_name)_check/i, 'Invalid player identity in a database write.'],
+  [/^All \\d+ LLM extractions failed/i, 'All LLM extractions failed.'],
+  [/^twscrape collection failed/i, 'X post collection failed.'],
+  [/\\bECONNREFUSED\\b/i, 'Service refused the connection.'],
+  [/\\b(?:ETIMEDOUT|ESOCKETTIMEDOUT)\\b/i, 'Service request timed out.'],
+  [/\\b(?:HTTP\\s+|status code\\s+)429\\b/i, 'Service rate limit reached (HTTP 429).'],
+];
+const cause = causes.find(([pattern]) => pattern.test(errorMessage))?.[1];
+const alert = {
+  content: ['Football Transfer Monitor failed.', context.join(' · '), cause, 'Check the n8n execution log.'].filter(Boolean).join('\\n'),
+  allowed_mentions: { parse: [] },
+};
+return [{ json: { params: [executionId, 'workflow_error', fingerprint, errorClass, errorMessage, JSON.stringify($json)], alert } }];`),
     postgresNode('Upsert workflow failure', [0, 0], `
 WITH run AS (
   UPDATE workflow_runs
@@ -2899,7 +2920,7 @@ SELECT failure.id::text AS failure_id, (SELECT id::text FROM run) AS workflow_ru
 FROM failure;`),
     httpNode('Send error webhook', [220, 0], {
       method: 'POST', url: '={{ $env.DISCORD_ERRORS_WEBHOOK_URL + "?wait=true" }}', sendBody: true,
-      contentType: 'json', specifyBody: 'json', jsonBody: '={{ JSON.stringify({ content: "Football Transfer Monitor failed. Check n8n execution logs." }) }}',
+      contentType: 'json', specifyBody: 'json', jsonBody: '={{ JSON.stringify($("Prepare failure record").first().json.alert) }}',
     }, { continueOnFail: true }),
   ];
   return {
@@ -2939,9 +2960,10 @@ async function main() {
   entityAliases = aliases;
   const prompt = await extractionPromptWithWomensBlacklist(await readFile(resolve(here, 'extraction-system-prompt.md'), 'utf8'));
   const schema = JSON.parse(await readFile(resolve(here, 'extraction-response-schema.json'), 'utf8'));
+  const monitor = mainWorkflow({ registry, prompt, schema });
   const files = [
-    [outputPath, `${JSON.stringify(mainWorkflow({ registry, prompt, schema }), null, 2)}\n`],
-    [errorOutputPath, `${JSON.stringify(errorWorkflow(), null, 2)}\n`],
+    [outputPath, `${JSON.stringify(monitor, null, 2)}\n`],
+    [errorOutputPath, `${JSON.stringify(errorWorkflow(monitor.nodes), null, 2)}\n`],
     [backfillOutputPath, `${JSON.stringify(probabilityBackfillWorkflow({ prompt, schema }), null, 2)}\n`],
   ];
   const stale = [];

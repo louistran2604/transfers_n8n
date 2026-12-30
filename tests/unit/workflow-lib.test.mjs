@@ -3111,6 +3111,32 @@ test('generated error workflow preserves the n8n execution ID for failure linkag
   assert.equal(typeof output[0].json.params[5], 'string');
 });
 
+test('generated Discord error alerts include safe diagnostics and omit raw errors', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor-errors.json', import.meta.url), 'utf8'));
+  const prepare = Function('$json', workflow.nodes.find(node => node.name === 'Prepare failure record').parameters.jsCode);
+  const webhook = workflow.nodes.find(node => node.name === 'Send error webhook');
+  const body = webhook.parameters.jsonBody.slice(3, -2);
+  const render = (input) => {
+    const [item] = prepare(input);
+    return JSON.parse(Function('$', 'return (' + body + ')')(
+      () => ({ first: () => item }),
+    ));
+  };
+  const alert = render({ execution: {
+    id: 767, lastNodeExecuted: 'Persist merged reports and revisions',
+    error: { message: 'ON CONFLICT DO UPDATE command cannot affect row a second time. token=secret @everyone' },
+  } });
+  assert.match(alert.content, /Execution #767 · Persist merged reports and revisions/);
+  assert.match(alert.content, /Duplicate rows in a database write/);
+  assert.doesNotMatch(alert.content, /token|secret|@everyone/);
+  assert.deepEqual(alert.allowed_mentions, { parse: [] });
+  const unknown = render({ execution: {
+    id: 'token-in-id', lastNodeExecuted: 'token-in-node',
+    error: { message: 'token-in-message', name: 'token-in-name' },
+  } });
+  assert.equal(unknown.content, 'Football Transfer Monitor failed.\nCheck the n8n execution log.');
+});
+
 test('generated collector selector permits only twscrape', async () => {
   const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
   const selector = workflow.nodes.find((node) => node.name === 'Select X collector');
