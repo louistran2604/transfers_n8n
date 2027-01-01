@@ -1213,9 +1213,10 @@ function digestPlayerConflict(left, right, entityAliases) {
     || [...leftGiven].some((token) => rightGiven.has(token));
 }
 
-function isDigestEligible(report) {
+function isDigestEligible(report, entityAliases = EMPTY_ENTITY_ALIASES) {
   return report.is_digest_worthy === true
     && hasNamedClub(report.destination_club_name)
+    && (report.classification === 'contract_renewal' || !equivalentClub(report.current_club_name, report.destination_club_name, entityAliases))
     && (hasNamedClub(report.current_club_name) || report.current_club_conflict || report.classification === 'rejected_failed' || (report.classification === 'official_confirmed'
       && ['reporter_done', 'official_announcement'].includes(report.completion_claim)));
 }
@@ -1554,7 +1555,7 @@ export function selectDigestReports(reports, { entityAliases = EMPTY_ENTITY_ALIA
   const sorted = reports
     .map((report) => canonicalizeReport(report, entityAliases))
     .map((report) => withPresentationCurrentClub(report, entityAliases))
-    .filter((report) => isDigestEligible(report) && isNewDigestUpdate(report, entityAliases, now))
+    .filter((report) => isDigestEligible(report, entityAliases) && isNewDigestUpdate(report, entityAliases, now))
     .sort((left, right) => (
     digestPriority(left) - digestPriority(right)
     || sourceComparator(left, right)

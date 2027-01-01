@@ -2225,6 +2225,7 @@ const withPresentationCurrentClub = (report) => {
   return { ...report, current_club_name: profileClub };
 };
 const isDigestEligible = (report) => report.is_digest_worthy === true && hasNamedClub(report.destination_club_name)
+  && (report.classification === 'contract_renewal' || !equivalentClub(report.current_club_name, report.destination_club_name))
   && (hasNamedClub(report.current_club_name) || report.current_club_conflict || report.classification === 'rejected_failed' || (report.classification === 'official_confirmed'
     && ['reporter_done', 'official_announcement'].includes(report.completion_claim)));
 const digestHistoryKey = (report) => [normalizePlayerName(report.player_name), normalizeAlias(report.destination_club_name)].join('|');

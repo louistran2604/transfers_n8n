@@ -2601,6 +2601,13 @@ test('Contract renewal talks and offers without active talks extract and render 
     assert.deepEqual(generatedPayload, buildDiscordDigest([report]));
     return generatedPayload.embeds[0].fields[0].value;
   };
+  for (const [player_name, club] of [['Morgan Rogers', 'Chelsea'], ['Gonçalo Ramos', 'AC Milan']]) {
+    const report = { ...snapshot, player_name, current_club_name: club, destination_club_name: club,
+      classification: 'official_confirmed', move_type: 'permanent', completion_claim: 'reporter_done', revision_id: '1' };
+    assert.deepEqual(selectDigestReports([report]), []);
+    const [result] = await runDigest({ all: () => [{ json: { row_type: 'candidate', payload: { snapshot: report, revision_id: '1' } } }] });
+    assert.equal(result.json.workflow_outcome, 'no_delivery');
+  }
   const value = await render(snapshot);
   assert.match(value, /Contract renewal at AC Milan/);
   assert.doesNotMatch(value, /→|Move: permanent/);
