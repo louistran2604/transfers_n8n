@@ -1013,6 +1013,13 @@ export function sourceComparator(left, right) {
     || String(left.post_url ?? '').localeCompare(String(right.post_url ?? ''));
 }
 
+export function compareMergeSources(left, right) {
+  return (left.source.priority_rank - right.source.priority_rank)
+    || (right.source.reliability_score - left.source.reliability_score)
+    || (Date.parse(right.posted_at) - Date.parse(left.posted_at))
+    || String(left.post_url ?? '').localeCompare(String(right.post_url ?? ''));
+}
+
 function firstDefined(reports, field, conflicts) {
   const populated = reports.filter((report) => report[field] !== null && report[field] !== undefined && report[field] !== '');
   if (!populated.length) return null;
@@ -1024,7 +1031,7 @@ function firstDefined(reports, field, conflicts) {
 
 export function mergeReportGroup(group, entityAliases = EMPTY_ENTITY_ALIASES) {
   if (!Array.isArray(group) || !group.length) throw new Error('Cannot merge an empty report group');
-  const sorted = group.map((report) => canonicalizeReport(report, entityAliases)).sort(sourceComparator);
+  const sorted = group.map((report) => canonicalizeReport(report, entityAliases)).sort(compareMergeSources);
   const conflicts = {};
   const merged = {};
   for (const field of REPORT_FIELDS) merged[field] = firstDefined(sorted, field, conflicts);

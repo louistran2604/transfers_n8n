@@ -3553,3 +3553,30 @@ test('generated workflow stays in sync with the registry and extraction contract
   );
   assert.equal(workflow.settings.timezone, 'Asia/Ho_Chi_Minh');
 });
+
+test('Dovbyk loan uses the newer Romano agreement and fee post in either input order', async () => {
+  const workflow = JSON.parse(await readFile(new URL('../../workflow/football-transfer-monitor.json', import.meta.url), 'utf8'));
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const merge = new AsyncFunction('$input', workflow.nodes.find((node) => node.name === 'Merge extracted reports').parameters.jsCode);
+  const talks = {
+    ...evidenceReport({ player_name: 'Artem Dovbyk', current_club_name: 'AS Roma', destination_club_name: 'Valencia',
+      classification: 'loan', move_type: 'loan', agreement_status: 'close', stage_signal: 'advanced' }),
+    source: source('FabrizioRomano'), raw_post_id: '1', posted_at: '2026-12-31T10:22:00Z', post_url: 'https://x.com/FabrizioRomano/status/1',
+  };
+  const agreed = { ...talks, raw_post_id: '2', posted_at: '2026-12-31T11:00:00Z', post_url: 'https://x.com/FabrizioRomano/status/2',
+    classification: 'advanced_negotiations', agreement_status: 'reached', stage_signal: 'agreed',
+    fee_amount: 500000, fee_currency: 'EUR', has_option_to_buy: true, has_obligation_to_buy: false };
+  for (const reports of [[talks, agreed], [agreed, talks]]) {
+    const [output] = await merge({ all: () => reports.map((report) => ({ json: { report } })) });
+    const payload = JSON.parse(output.json.params[0]);
+    assert.equal(payload.preferred_raw_post_id, '2');
+    assert.equal(payload.snapshot.stage_signal, 'agreed');
+    const merged = mergeReportGroup(reports);
+    assert.equal(merged.sources[0].post_url, agreed.post_url);
+    for (const report of [merged, payload.snapshot]) {
+      assert.equal(report.agreement_status, 'reached');
+      assert.equal(report.fee_amount, 500000);
+      assert.equal(report.classification, 'loan');
+    }
+  }
+});

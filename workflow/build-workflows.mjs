@@ -10,6 +10,7 @@ import {
   CLASSIFICATIONS,
   CLUB_AGREEMENT_STATES,
   COMPLETION_CLAIMS,
+  compareMergeSources,
   EVIDENCE_FIELDS,
   EXTRACTION_REPORT_FIELD_NAMES,
   hasPlayerName,
@@ -1216,7 +1217,6 @@ const namedKey = (value) => {
 };
 const key = (report) => [normalizePlayerName(report.player_name), normalizeAlias(report.current_club_name || 'unknown'), normalizeAlias(report.destination_club_name || 'unknown')].map((value) => value.replace(/\\s/g, '-')).join('|');
 const precedence = { contract_renewal: 6, rejected_failed: 5, loan: 4, official_confirmed: 3, advanced_negotiations: 2, rumor: 1 };
-const compareSource = (left, right) => (left.source.priority_rank - right.source.priority_rank) || (right.source.reliability_score - left.source.reliability_score) || String(left.posted_at).localeCompare(String(right.posted_at));
 const moveEffectivePattern = /^\\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\\d|3[01]))?$/;
 const effectiveMoveTimestamp = (value) => {
   if (typeof value !== 'string' || !moveEffectivePattern.test(value)) return null;
@@ -1656,6 +1656,7 @@ return outcomes;` : ''}`;
 function mergeCode() {
   return `
 ${runtimeHelpers()}
+${compareMergeSources.toString()}
 const groups = new Map();
 const extractedReports = propagateConnectedDigestWorthiness($input.all().map((item) => item.json.report).filter(Boolean));
 for (const report of extractedReports) {
@@ -1666,7 +1667,7 @@ for (const report of extractedReports) {
 const outputs = [];
 const evidenceFields = new Set(${JSON.stringify(EVIDENCE_FIELDS)});
 for (const reports of groups.values()) {
-  reports.sort(compareSource);
+  reports.sort(compareMergeSources);
   const best = reports[0];
   const merged = { ...best };
   const conflicts = {};
